@@ -1,0 +1,212 @@
+# Room-aware TV targeting & combined Samsung + Google TV power control for
+# Astrion remotes (141 and 227).
+#
+# Uses ONLY the two dedicated remote BLE proxies (Bedroom BLE Proxy, ~3.5m max,
+# and Club TV BLE Proxy behind the Club TV, ~4.0m max) fused with RMM mmWave
+# occupancy, so Front Door BLE Proxy and Apollo R_PRO-1 can stay dedicated to
+# the smart lock and arrival unlock without interfering with TV targeting.
+#
+# RMM anti-wall-bleed gate applies ONLY in the borderline doorway zone
+# (bedroom_proxy_m > 2.5m), so once a remote is clearly inside the bedroom
+# (<= 2.5m), BLE wins unconditionally even if RMM loses you while someone
+# else is in the Club. Degrades gracefully if any single proxy or sensor fails.
+
+input_select:
+  astrion_141_tv_override:
+    name: Astrion 141 TV override
+    icon: mdi:remote-tv
+    options:
+      - auto
+      - club
+      - bedroom
+    initial: auto
+
+  astrion_227_tv_override:
+    name: Astrion 227 TV override
+    icon: mdi:remote-tv
+    options:
+      - auto
+      - club
+      - bedroom
+    initial: auto
+
+template:
+  - sensor:
+      - name: Astrion 141 TV target
+        unique_id: astrion_141_tv_target
+        icon: mdi:television
+        state: >-
+          {%- set ovr = states('input_select.astrion_141_tv_override') -%}
+          {%- set bed_raw = states('sensor.bermuda_a5710400b0014a57b001000000000001_141_1_distance_to_bedroom_ble_proxy') -%}
+          {%- set club_raw = states('sensor.bermuda_a5710400b0014a57b001000000000001_141_1_distance_to_office_ble_proxy') -%}
+          {%- set bed_d = bed_raw | float(999) -%}
+          {%- set club_d = club_raw | float(999) -%}
+          {%- set bed_ok = bed_d < 15 -%}
+          {%- set club_ok = club_d < 15 -%}
+          {%- set bed_occ = is_state('binary_sensor.rmm_default_bedroom_occupancy', 'on') or is_state('binary_sensor.rmm_default_bed_occupancy', 'on') -%}
+          {%- set club_occ = is_state('binary_sensor.rmm_default_lounge_occupancy', 'on') or is_state('binary_sensor.rmm_default_kitchen_occupancy', 'on') or is_state('binary_sensor.rmm_default_office_occupancy', 'on') -%}
+          {%- if ovr in ['bedroom', 'club'] -%}
+            {{ ovr }}
+          {%- elif bed_ok and club_ok -%}
+            {%- if bed_d <= 2.5 and bed_d < club_d -%}
+              bedroom
+            {%- elif bed_d <= 3.7 and bed_d < club_d -%}
+              {{ 'club' if (not bed_occ and club_occ) else 'bedroom' }}
+            {%- else -%}
+              club
+            {%- endif -%}
+          {%- elif bed_ok -%}
+            {%- if bed_d <= 2.5 -%}
+              bedroom
+            {%- elif bed_d <= 3.7 -%}
+              {{ 'bedroom' if (bed_occ or not club_occ) else 'club' }}
+            {%- else -%}
+              club
+            {%- endif -%}
+          {%- elif club_ok -%}
+            {%- if club_d <= 4.3 -%}
+              club
+            {%- else -%}
+              {{ 'bedroom' if (bed_occ and not club_occ) else 'club' }}
+            {%- endif -%}
+          {%- else -%}
+            {{ 'bedroom' if (bed_occ and not club_occ) else 'club' }}
+          {%- endif -%}
+        attributes:
+          bedroom_proxy_m: "{{ states('sensor.bermuda_a5710400b0014a57b001000000000001_141_1_distance_to_bedroom_ble_proxy') }}"
+          club_proxy_m: "{{ states('sensor.bermuda_a5710400b0014a57b001000000000001_141_1_distance_to_office_ble_proxy') }}"
+          override: "{{ states('input_select.astrion_141_tv_override') }}"
+          bedroom_occupied: "{{ is_state('binary_sensor.rmm_default_bedroom_occupancy', 'on') or is_state('binary_sensor.rmm_default_bed_occupancy', 'on') }}"
+          club_occupied: "{{ is_state('binary_sensor.rmm_default_lounge_occupancy', 'on') or is_state('binary_sensor.rmm_default_kitchen_occupancy', 'on') or is_state('binary_sensor.rmm_default_office_occupancy', 'on') }}"
+
+      - name: Astrion 227 TV target
+        unique_id: astrion_227_tv_target
+        icon: mdi:television
+        state: >-
+          {%- set ovr = states('input_select.astrion_227_tv_override') -%}
+          {%- set bed_raw = states('sensor.bermuda_a5710400b0014a57b001000000000001_227_1_distance_to_bedroom_ble_proxy') -%}
+          {%- set club_raw = states('sensor.bermuda_a5710400b0014a57b001000000000001_227_1_distance_to_office_ble_proxy') -%}
+          {%- set bed_d = bed_raw | float(999) -%}
+          {%- set club_d = club_raw | float(999) -%}
+          {%- set bed_ok = bed_d < 15 -%}
+          {%- set club_ok = club_d < 15 -%}
+          {%- set bed_occ = is_state('binary_sensor.rmm_default_bedroom_occupancy', 'on') or is_state('binary_sensor.rmm_default_bed_occupancy', 'on') -%}
+          {%- set club_occ = is_state('binary_sensor.rmm_default_lounge_occupancy', 'on') or is_state('binary_sensor.rmm_default_kitchen_occupancy', 'on') or is_state('binary_sensor.rmm_default_office_occupancy', 'on') -%}
+          {%- if ovr in ['bedroom', 'club'] -%}
+            {{ ovr }}
+          {%- elif bed_ok and club_ok -%}
+            {%- if bed_d <= 2.5 and bed_d < club_d -%}
+              bedroom
+            {%- elif bed_d <= 3.7 and bed_d < club_d -%}
+              {{ 'club' if (not bed_occ and club_occ) else 'bedroom' }}
+            {%- else -%}
+              club
+            {%- endif -%}
+          {%- elif bed_ok -%}
+            {%- if bed_d <= 2.5 -%}
+              bedroom
+            {%- elif bed_d <= 3.7 -%}
+              {{ 'bedroom' if (bed_occ or not club_occ) else 'club' }}
+            {%- else -%}
+              club
+            {%- endif -%}
+          {%- elif club_ok -%}
+            {%- if club_d <= 4.3 -%}
+              club
+            {%- else -%}
+              {{ 'bedroom' if (bed_occ and not club_occ) else 'club' }}
+            {%- endif -%}
+          {%- else -%}
+            {{ 'bedroom' if (bed_occ and not club_occ) else 'club' }}
+          {%- endif -%}
+        attributes:
+          bedroom_proxy_m: "{{ states('sensor.bermuda_a5710400b0014a57b001000000000001_227_1_distance_to_bedroom_ble_proxy') }}"
+          club_proxy_m: "{{ states('sensor.bermuda_a5710400b0014a57b001000000000001_227_1_distance_to_office_ble_proxy') }}"
+          override: "{{ states('input_select.astrion_227_tv_override') }}"
+          bedroom_occupied: "{{ is_state('binary_sensor.rmm_default_bedroom_occupancy', 'on') or is_state('binary_sensor.rmm_default_bed_occupancy', 'on') }}"
+          club_occupied: "{{ is_state('binary_sensor.rmm_default_lounge_occupancy', 'on') or is_state('binary_sensor.rmm_default_kitchen_occupancy', 'on') or is_state('binary_sensor.rmm_default_office_occupancy', 'on') }}"
+
+script:
+  club_tv_power_toggle:
+    alias: "Club TV · power toggle (Samsung + Google TV)"
+    description: If either the 55" Samsung Serif or Club Google TV Streamer is on, turns both off; otherwise wakes both on via HDMI-CEC.
+    icon: mdi:television
+    mode: single
+    max_exceeded: silent
+    sequence:
+      - variables:
+          any_on: >-
+            {{ is_state('media_player.the_serif_qa55ls01dawxxy', 'on')
+               or states('media_player.the_club_tvv') in ['on', 'playing', 'paused', 'idle']
+               or states('media_player.club_android_tv_10_0_0_248_club_tv') in ['on', 'playing', 'paused', 'idle'] }}
+      - if:
+          - condition: template
+            value_template: "{{ any_on }}"
+        then:
+          - action: media_player.turn_off
+            target:
+              entity_id: media_player.the_club_tvv
+            continue_on_error: true
+          - action: androidtv.adb_command
+            target:
+              entity_id: media_player.club_android_tv_10_0_0_248_club_tv
+            data:
+              command: input keyevent KEYCODE_SLEEP
+            continue_on_error: true
+          - action: media_player.turn_off
+            target:
+              entity_id: media_player.the_serif_qa55ls01dawxxy
+            continue_on_error: true
+        else:
+          - action: media_player.turn_on
+            target:
+              entity_id: media_player.the_club_tvv
+            continue_on_error: true
+          - action: script.club_tv_turn_on
+            continue_on_error: true
+
+  bedroom_tv_power_toggle:
+    alias: "Bedroom TV · power toggle (Samsung + Google TV)"
+    description: If either the 43" Samsung Serif or Bedroom Google TV is on, turns both off; otherwise wakes both on.
+    icon: mdi:television
+    mode: single
+    max_exceeded: silent
+    sequence:
+      - variables:
+          any_on: >-
+            {{ is_state('media_player.samsung_serif_tv_43_qa43ls01tawxxy', 'on')
+               or states('media_player.master_bedroom_tv_3') in ['on', 'playing', 'paused', 'idle']
+               or states('media_player.android_tv_10_0_6_105') in ['on', 'playing', 'paused', 'idle'] }}
+      - if:
+          - condition: template
+            value_template: "{{ any_on }}"
+        then:
+          - action: media_player.turn_off
+            target:
+              entity_id: media_player.master_bedroom_tv_3
+            continue_on_error: true
+          - action: androidtv.adb_command
+            target:
+              entity_id: media_player.android_tv_10_0_6_105
+            data:
+              command: input keyevent KEYCODE_SLEEP
+            continue_on_error: true
+          - action: media_player.turn_off
+            target:
+              entity_id: media_player.samsung_serif_tv_43_qa43ls01tawxxy
+            continue_on_error: true
+        else:
+          - action: media_player.turn_on
+            target:
+              entity_id: media_player.master_bedroom_tv_3
+            continue_on_error: true
+          - action: media_player.turn_on
+            target:
+              entity_id: media_player.samsung_serif_tv_43_qa43ls01tawxxy
+            continue_on_error: true
+          - action: androidtv.adb_command
+            target:
+              entity_id: media_player.android_tv_10_0_6_105
+            data:
+              command: input keyevent KEYCODE_WAKEUP; sleep 1; cmd hdmi_control onetouchplay
+            continue_on_error: true
