@@ -1802,7 +1802,7 @@
     "minor": 1,
     "tx_power_at_1m": -59,
     "burst_seconds": 15,
-    "sleep_grace_seconds": 120
+    "sleep_grace_seconds": 3600
   },
   "tv_routing": {
     "bedroom_state": "bedroom",

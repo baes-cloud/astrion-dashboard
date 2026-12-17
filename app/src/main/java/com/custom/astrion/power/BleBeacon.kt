@@ -15,10 +15,7 @@ import android.util.Log
 import com.custom.astrion.config.BleBeaconOptions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import java.nio.ByteBuffer
 import java.util.UUID
 
@@ -45,32 +42,25 @@ object NoOpBleBeacon : BleBeaconController {
  * [BluetoothLeAdvertiser] so Home Assistant's Bermuda BLE proxies can track
  * which room this remote is in.
  *
- * Power discipline for an undocked MT6580 remote:
- * - On wake / motion / user activity: advertises at LOW_LATENCY (~10 Hz) for
- *   [BleBeaconOptions.burstSeconds] so Bermuda locks onto a room change fast.
- * - While screen is on or docked: drops to LOW_POWER (~1 Hz).
- * - While screen is off and undocked: pauses advertising after
- *   [BleBeaconOptions.sleepGraceSeconds] (Bermuda holds last area; next wake
- *   immediately restarts a burst).
+ * MT6580 note (`QuirkAdvertiserZeroHandle`): the MediaTek BT 4.0 controller
+ * has a single VSC advertising handle and silently wedges if `stopAdvertising`
+ * + `startAdvertising` are called repeatedly (e.g. switching between BURST and
+ * LOW_POWER or pausing on screen-off). Keeping ONE steady non-connectable
+ * `ADVERTISE_MODE_BALANCED` (~4 Hz) + `ADVERTISE_TX_POWER_HIGH` session avoids
+ * the HCI wedge completely, gives fast ~2-3s room changeover even before a
+ * button is pressed, and draws negligible battery (~1-2 mA).
  */
 @SuppressLint("MissingPermission")
 class BleBeacon(
     private val context: Context,
+    @Suppress("UNUSED_PARAMETER")
     private val scope: CoroutineScope = CoroutineScope(Dispatchers.Default + SupervisorJob()),
 ) : BleBeaconController {
 
-    private enum class AdvMode { OFF, LOW_POWER, BURST }
-
     private val lock = Any()
     private var options = BleBeaconOptions(emptyMap())
-    private var awake = true
-    private var docked = false
-    private var desiredMode = AdvMode.OFF
-    private var activeMode = AdvMode.OFF
     private var activeCallback: AdvertiseCallback? = null
     private var activePayloadKey: String? = null
-    private var burstJob: Job? = null
-    private var sleepJob: Job? = null
     private var receiverRegistered = false
 
     private val btReceiver = object : BroadcastReceiver() {
@@ -79,12 +69,12 @@ class BleBeacon(
             val state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
             synchronized(lock) {
                 if (state == BluetoothAdapter.STATE_ON) {
-                    activeMode = AdvMode.OFF
                     activeCallback = null
-                    applyLocked()
+                    activePayloadKey = null
+                    ensureAdvertisingLocked()
                 } else if (state == BluetoothAdapter.STATE_OFF || state == BluetoothAdapter.STATE_TURNING_OFF) {
-                    activeMode = AdvMode.OFF
                     activeCallback = null
+                    activePayloadKey = null
                 }
             }
         }
@@ -95,8 +85,6 @@ class BleBeacon(
             val prev = this.options
             this.options = options
             if (!options.isConfigured) {
-                cancelTimersLocked()
-                desiredMode = AdvMode.OFF
                 stopAdvertisingLocked()
                 unregisterReceiverLocked()
                 return
@@ -109,105 +97,33 @@ class BleBeacon(
             if (payloadChanged) {
                 stopAdvertisingLocked()
             }
-            if (awake || docked) {
-                startBurstLocked()
-            } else {
-                scheduleSleepPauseLocked()
-            }
+            ensureAdvertisingLocked()
         }
     }
 
     override fun setAwake(awake: Boolean, docked: Boolean) {
+        // Ensure advertising is running if BT recovered while asleep; never
+        // stop/restart an already-active session (avoids MT6580 handle-0 wedge).
         synchronized(lock) {
-            val woke = (!this.awake && awake) || (this.docked && !docked)
-            this.awake = awake
-            this.docked = docked
-            if (!options.isConfigured) return
-
-            if (woke) {
-                sleepJob?.cancel()
-                sleepJob = null
-                startBurstLocked()
-            } else if (awake || docked) {
-                sleepJob?.cancel()
-                sleepJob = null
-                if (desiredMode == AdvMode.OFF) {
-                    desiredMode = AdvMode.LOW_POWER
-                    applyLocked()
-                }
-            } else {
-                // Screen off + undocked: keep low-power briefly so Bermuda sees
-                // where the remote was put down, then pause to save battery.
-                scheduleSleepPauseLocked()
+            if (options.isConfigured && activeCallback == null) {
+                ensureAdvertisingLocked()
             }
         }
     }
 
     override fun burst() {
         synchronized(lock) {
-            if (!options.isConfigured) return
-            sleepJob?.cancel()
-            sleepJob = null
-            startBurstLocked()
+            if (options.isConfigured && activeCallback == null) {
+                ensureAdvertisingLocked()
+            }
         }
     }
 
     override fun stop() {
         synchronized(lock) {
-            cancelTimersLocked()
-            desiredMode = AdvMode.OFF
             stopAdvertisingLocked()
             unregisterReceiverLocked()
         }
-    }
-
-    private fun startBurstLocked() {
-        desiredMode = AdvMode.BURST
-        applyLocked()
-        burstJob?.cancel()
-        val burstMs = options.burstSeconds * 1000L
-        burstJob = scope.launch {
-            delay(burstMs)
-            synchronized(lock) {
-                if (!options.isConfigured) return@synchronized
-                if (awake || docked) {
-                    desiredMode = AdvMode.LOW_POWER
-                    applyLocked()
-                } else {
-                    scheduleSleepPauseLocked()
-                }
-            }
-        }
-    }
-
-    private fun scheduleSleepPauseLocked() {
-        burstJob?.cancel()
-        burstJob = null
-        val graceMs = options.sleepGraceSeconds * 1000L
-        if (graceMs <= 0L) {
-            desiredMode = AdvMode.OFF
-            applyLocked()
-            return
-        }
-        desiredMode = AdvMode.LOW_POWER
-        applyLocked()
-        sleepJob?.cancel()
-        sleepJob = scope.launch {
-            delay(graceMs)
-            synchronized(lock) {
-                if (!awake && !docked) {
-                    desiredMode = AdvMode.OFF
-                    applyLocked()
-                }
-            }
-        }
-    }
-
-    private fun cancelTimersLocked() {
-        burstJob?.cancel()
-        burstJob = null
-        sleepJob?.cancel()
-        sleepJob = null
     }
 
     private fun adapter(): BluetoothAdapter? = runCatching {
@@ -215,18 +131,17 @@ class BleBeacon(
         mgr?.adapter ?: @Suppress("DEPRECATION") BluetoothAdapter.getDefaultAdapter()
     }.getOrNull()
 
-    private fun applyLocked() {
-        if (!options.isConfigured || desiredMode == AdvMode.OFF) {
+    private fun ensureAdvertisingLocked() {
+        if (!options.isConfigured) {
             stopAdvertisingLocked()
             return
         }
         val payloadKey = "${options.uuid}:${options.major}:${options.minor}:${options.txPowerAt1m}"
-        if (activeMode == desiredMode && activePayloadKey == payloadKey && activeCallback != null) {
+        if (activePayloadKey == payloadKey && activeCallback != null) {
             return
         }
         val bt = adapter() ?: return
         if (!bt.isEnabled) {
-            // Enable BT asynchronously; btReceiver will call applyLocked() once STATE_ON arrives.
             runCatching {
                 @Suppress("DEPRECATION")
                 bt.enable()
@@ -244,11 +159,8 @@ class BleBeacon(
         stopAdvertisingLocked()
 
         val settings = AdvertiseSettings.Builder()
-            .setAdvertiseMode(
-                if (desiredMode == AdvMode.BURST) AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY
-                else AdvertiseSettings.ADVERTISE_MODE_LOW_POWER
-            )
-            .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_MEDIUM)
+            .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_BALANCED)
+            .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH)
             .setConnectable(false)
             .setTimeout(0)
             .build()
@@ -259,10 +171,9 @@ class BleBeacon(
             .addManufacturerData(APPLE_COMPANY_ID, payload)
             .build()
 
-        val modeForCb = desiredMode
         val cb = object : AdvertiseCallback() {
             override fun onStartSuccess(settingsInEffect: AdvertiseSettings?) {
-                Log.i(TAG, "BLE iBeacon active ($modeForCb, major=${options.major}, minor=${options.minor})")
+                Log.i(TAG, "BLE iBeacon active (BALANCED/HIGH, major=${options.major}, minor=${options.minor})")
             }
 
             override fun onStartFailure(errorCode: Int) {
@@ -270,7 +181,7 @@ class BleBeacon(
                 synchronized(lock) {
                     if (activeCallback === this) {
                         activeCallback = null
-                        activeMode = AdvMode.OFF
+                        activePayloadKey = null
                     }
                 }
             }
@@ -279,7 +190,6 @@ class BleBeacon(
         runCatching {
             advertiser.startAdvertising(settings, data, cb)
             activeCallback = cb
-            activeMode = modeForCb
             activePayloadKey = payloadKey
         }.onFailure { Log.w(TAG, "startAdvertising threw", it) }
     }
@@ -287,7 +197,6 @@ class BleBeacon(
     private fun stopAdvertisingLocked() {
         val cb = activeCallback
         activeCallback = null
-        activeMode = AdvMode.OFF
         activePayloadKey = null
         if (cb != null) {
             runCatching { adapter()?.bluetoothLeAdvertiser?.stopAdvertising(cb) }
