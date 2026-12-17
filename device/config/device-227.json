@@ -1,7 +1,8 @@
 {
  "power": {
   "report_entity": "sensor.club_remote_227_battery",
-  "report_name": "Club remote 227"
+  "report_name": "Club remote 227",
+  "screen_timeout_seconds": -1
  },
  "ble_beacon": {
   "enabled": true,
