@@ -4,6 +4,10 @@
 
 (nothing yet)
 
+## v1.7.4 (2026-12-17)
+
+- **Steady BLE iBeacon (`BleBeacon`):** switched from burst/low-power/sleep-pause mode toggling to a single steady `ADVERTISE_MODE_BALANCED` (~4 Hz) / `ADVERTISE_TX_POWER_HIGH` session. Avoids a MediaTek MT6580 (`QuirkAdvertiserZeroHandle`) HCI wedge on repeated stop/start calls and speeds up room changeover to ~2–4 s.
+
 ## v1.7.3 (2026-12-17)
 
 Room-aware TV control: carry a remote into the bedroom and every TV button, volume key, app launcher and Plex panel follows you there; carry it back out and it returns to the Club TV.
