@@ -15,6 +15,7 @@ import com.custom.astrion.ha.ConnectionState
 import com.custom.astrion.ha.HaClient
 import com.custom.astrion.input.TvFocus
 import com.custom.astrion.power.Battery
+import com.custom.astrion.power.BeaconWatchdog
 import com.custom.astrion.power.BleBeaconController
 import com.custom.astrion.power.MotionWakeController
 import com.custom.astrion.power.NoOpBleBeacon
@@ -101,6 +102,8 @@ class PowerViewModel(
     /** What has been applied to motion-wake and HA; null re-applies everything. */
     private var applied: PowerOutputs? = null
     private var tickJob: Job? = null
+    private var beaconWatchdog: BeaconWatchdog? = null
+    private var beaconWatchdogKey: Pair<Int, Int>? = null
 
     private fun currentConfig(): AppConfig = configRepo.getCurrentResult().config
 
@@ -138,7 +141,36 @@ class PowerViewModel(
             }
         }
 
+        viewModelScope.launch {
+            while (true) {
+                delay(BEACON_CHECK_MS)
+                checkBeaconHeard()
+            }
+        }
+
         dispatch(PowerInput.Tick(clock()))
+    }
+
+    /**
+     * Restarts Bluetooth when HA stops hearing this remote's beacon (see
+     * [BeaconWatchdog]); only with `ble_beacon.watch_entity` set.
+     */
+    private fun checkBeaconHeard() {
+        val opts = currentConfig().features.bleBeacon
+        val watch = opts.watchEntity
+        if (!opts.isConfigured || watch == null) {
+            beaconWatchdog = null
+            return
+        }
+        val key = opts.healAfterSeconds to opts.healMinIntervalMinutes
+        val dog = beaconWatchdog?.takeIf { beaconWatchdogKey == key }
+            ?: BeaconWatchdog(opts.healAfterSeconds * 1000L, opts.healMinIntervalMinutes * 60_000L).also {
+                beaconWatchdog = it
+                beaconWatchdogKey = key
+            }
+        val screenOn = synchronized(lock) { machine.screenOn }
+        val eligible = screenOn && client.connection.value == ConnectionState.CONNECTED
+        if (dog.check(clock(), eligible, client.live[watch]?.state)) bleBeacon.recover()
     }
 
     fun markUserActivity() = dispatch(PowerInput.Activity(clock()))
@@ -272,6 +304,10 @@ class PowerViewModel(
                 }
             }
         }
+    }
+
+    private companion object {
+        const val BEACON_CHECK_MS = 30_000L
     }
 
     override fun onCleared() {

@@ -68,6 +68,8 @@ internal class PlexTarget(
             return false
         }
         val targetName = tvLabel ?: "the TV"
+        // No adb bridge, or it's down (the bedroom Chromecast drops adb on reboot).
+        val adbEntity = adbEntity?.takeUnless { ctx.entity(it)?.isUnavailable == true }
         if (adbEntity == null) {
             // No ADB bridge configured on this TV yet: wake & open Plex via
             // androidtv_remote activity, and if a Plex session entity comes up,

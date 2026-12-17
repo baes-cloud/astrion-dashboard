@@ -311,7 +311,10 @@ class InputViewModel(
                     return true
                 }
                 if (service == "androidtv.adb_command" && hk.entityId == clubProfile.adbEntity) {
-                    val targetAdb = activeTv.adbEntity
+                    // The bedroom Chromecast forgets adb-over-network on every
+                    // reboot, so an unavailable adb entity falls back to the
+                    // androidtv_remote app launch below.
+                    val targetAdb = activeTv.adbEntity?.takeUnless { client.live[it]?.isUnavailable ?: true }
                     if (targetAdb != null) {
                         val data = hk.data.mapValues { JsonPlain.toJson(it.value) }
                         val quiet = hk.label == null
@@ -389,7 +392,10 @@ class InputViewModel(
         }
         val domain = service.substringBefore('.')
         val svc = service.substringAfter('.')
-        val data = hk.data.mapValues { JsonPlain.toJson(it.value) }
+        // Script-driven app keys (script.tv_open_app etc.) learn which TV the
+        // remote is aimed at, so they follow the room like the D-pad.
+        val rawData = TvFocus.scriptTargetData(service, entityId, hk.data) { client.live[it] } ?: hk.data
+        val data = rawData.mapValues { JsonPlain.toJson(it.value) }
         // D-pad and plumbing stay silent; a labelled adb command (the colour
         // keys' "Plex on the TV") is a real action and says so.
         val quiet = svc.startsWith("volume_") ||

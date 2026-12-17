@@ -10,6 +10,18 @@
 # (bedroom_proxy_m > 2.0m), so once a remote is clearly inside the bedroom
 # (<= 2.0m), BLE wins unconditionally even if RMM loses you while someone
 # else is in the Club. Degrades gracefully if any single proxy or sensor fails.
+#
+# 2026-12-18 (Claude, agy tidy-up): the sensors no longer carry the Bermuda
+# distances as attributes. Those changed every second, so each sensor wrote
+# ~1 recorder row a second (~110k rows/day for the two) and pushed a websocket
+# frame to its remote every second, screen off included. Read the distances
+# from the sensor.bermuda_*_distance_to_* entities instead.
+# Power toggles rewritten: idempotent adb keys instead of POWER toggles, the
+# 43" Samsung's unsupported turn_on removed (it stopped the bedroom script
+# before the wake step), androidtv_remote fallback while the bedroom
+# Chromecast's adb is down (it forgets adb-over-network on every reboot), and
+# the Samsung is only sent its own off when HDMI-CEC didn't already do it.
+# Backup: astrion_room_tv.yaml.bak-20261218.
 
 input_select:
   astrion_141_tv_override:
@@ -73,8 +85,6 @@ template:
             {{ 'bedroom' if (bed_occ and not club_occ) else 'club' }}
           {%- endif -%}
         attributes:
-          bedroom_proxy_m: "{{ states('sensor.bermuda_a5710400b0014a57b001000000000001_141_1_distance_to_bedroom_ble_proxy') }}"
-          club_proxy_m: "{{ states('sensor.bermuda_a5710400b0014a57b001000000000001_141_1_distance_to_office_ble_proxy') }}"
           override: "{{ states('input_select.astrion_141_tv_override') }}"
           bedroom_occupied: "{{ is_state('binary_sensor.rmm_default_bedroom_occupancy', 'on') or is_state('binary_sensor.rmm_default_bed_occupancy', 'on') }}"
           club_occupied: "{{ is_state('binary_sensor.rmm_default_lounge_occupancy', 'on') or is_state('binary_sensor.rmm_default_kitchen_occupancy', 'on') or is_state('binary_sensor.rmm_default_office_occupancy', 'on') }}"
@@ -120,8 +130,6 @@ template:
             {{ 'bedroom' if (bed_occ and not club_occ) else 'club' }}
           {%- endif -%}
         attributes:
-          bedroom_proxy_m: "{{ states('sensor.bermuda_a5710400b0014a57b001000000000001_227_1_distance_to_bedroom_ble_proxy') }}"
-          club_proxy_m: "{{ states('sensor.bermuda_a5710400b0014a57b001000000000001_227_1_distance_to_office_ble_proxy') }}"
           override: "{{ states('input_select.astrion_227_tv_override') }}"
           bedroom_occupied: "{{ is_state('binary_sensor.rmm_default_bedroom_occupancy', 'on') or is_state('binary_sensor.rmm_default_bed_occupancy', 'on') }}"
           club_occupied: "{{ is_state('binary_sensor.rmm_default_lounge_occupancy', 'on') or is_state('binary_sensor.rmm_default_kitchen_occupancy', 'on') or is_state('binary_sensor.rmm_default_office_occupancy', 'on') }}"
@@ -129,84 +137,136 @@ template:
 script:
   club_tv_power_toggle:
     alias: "Club TV · power toggle (Samsung + Google TV)"
-    description: If either the 55" Samsung Serif or Club Google TV Streamer is on, turns both off; otherwise wakes both on via HDMI-CEC.
+    description: >-
+      If the 55" Serif is on (or the Streamer is playing), turns both off;
+      otherwise wakes the Streamer, which brings the Serif up over HDMI-CEC.
     icon: mdi:television
     mode: single
     max_exceeded: silent
     sequence:
       - variables:
+          adb: media_player.club_android_tv_10_0_0_248_club_tv
+          adb_ok: "{{ states(adb) not in ['unavailable', 'unknown'] }}"
           any_on: >-
             {{ is_state('media_player.the_serif_qa55ls01dawxxy', 'on')
-               or states('media_player.the_club_tvv') in ['on', 'playing', 'paused', 'idle']
-               or states('media_player.club_android_tv_10_0_0_248_club_tv') in ['on', 'playing', 'paused', 'idle'] }}
+               or states(adb) in ['playing', 'paused'] }}
       - if:
           - condition: template
             value_template: "{{ any_on }}"
         then:
-          - action: media_player.turn_off
-            target:
-              entity_id: media_player.the_club_tvv
-            continue_on_error: true
-          - action: androidtv.adb_command
-            target:
-              entity_id: media_player.club_android_tv_10_0_0_248_club_tv
-            data:
-              command: input keyevent KEYCODE_SLEEP
-            continue_on_error: true
-          - action: media_player.turn_off
-            target:
-              entity_id: media_player.the_serif_qa55ls01dawxxy
-            continue_on_error: true
+          # Sleep is idempotent (POWER toggles, and a stale state turns it
+          # back on). Its HDMI-CEC standby takes the Serif with it.
+          - if:
+              - condition: template
+                value_template: "{{ adb_ok }}"
+            then:
+              - action: androidtv.adb_command
+                target:
+                  entity_id: "{{ adb }}"
+                data:
+                  command: input keyevent KEYCODE_SLEEP
+                continue_on_error: true
+            else:
+              - action: media_player.turn_off
+                target:
+                  entity_id: media_player.the_club_tvv
+                continue_on_error: true
+          # Only if CEC didn't do it: the Samsung's own off is KEY_POWER, a
+          # toggle, and sent during the CEC shutdown it can wake the set again.
+          - wait_template: "{{ not is_state('media_player.the_serif_qa55ls01dawxxy', 'on') }}"
+            timeout:
+              seconds: 10
+            continue_on_timeout: true
+          - if:
+              - condition: state
+                entity_id: media_player.the_serif_qa55ls01dawxxy
+                state: "on"
+            then:
+              - action: media_player.turn_off
+                target:
+                  entity_id: media_player.the_serif_qa55ls01dawxxy
+                continue_on_error: true
         else:
-          - action: media_player.turn_on
-            target:
-              entity_id: media_player.the_club_tvv
-            continue_on_error: true
-          - action: script.club_tv_turn_on
-            continue_on_error: true
+          - if:
+              - condition: template
+                value_template: "{{ adb_ok }}"
+            then:
+              - action: script.club_tv_turn_on
+                continue_on_error: true
+            else:
+              - action: media_player.turn_on
+                target:
+                  entity_id: media_player.the_club_tvv
+                continue_on_error: true
 
   bedroom_tv_power_toggle:
     alias: "Bedroom TV · power toggle (Samsung + Google TV)"
-    description: If either the 43" Samsung Serif or Bedroom Google TV is on, turns both off; otherwise wakes both on.
+    description: >-
+      If the 43" Samsung or the Bedroom Google TV is on, turns both off;
+      otherwise wakes the Google TV, which brings the Samsung up over HDMI-CEC
+      (the 43" can't be turned on over the network). Uses androidtv_remote
+      while the Chromecast's adb is down (it is lost on every reboot).
     icon: mdi:television
     mode: single
     max_exceeded: silent
     sequence:
       - variables:
+          adb: media_player.android_tv_10_0_6_105
+          adb_ok: "{{ states(adb) not in ['unavailable', 'unknown'] }}"
+          gtv_on: "{{ states('media_player.master_bedroom_tv_3') in ['on', 'playing', 'paused', 'idle'] }}"
           any_on: >-
             {{ is_state('media_player.samsung_serif_tv_43_qa43ls01tawxxy', 'on')
-               or states('media_player.master_bedroom_tv_3') in ['on', 'playing', 'paused', 'idle']
-               or states('media_player.android_tv_10_0_6_105') in ['on', 'playing', 'paused', 'idle'] }}
+               or gtv_on
+               or states(adb) in ['on', 'playing', 'paused', 'idle'] }}
       - if:
           - condition: template
             value_template: "{{ any_on }}"
         then:
-          - action: media_player.turn_off
-            target:
-              entity_id: media_player.master_bedroom_tv_3
-            continue_on_error: true
-          - action: androidtv.adb_command
-            target:
-              entity_id: media_player.android_tv_10_0_6_105
-            data:
-              command: input keyevent KEYCODE_SLEEP
-            continue_on_error: true
-          - action: media_player.turn_off
-            target:
-              entity_id: media_player.samsung_serif_tv_43_qa43ls01tawxxy
-            continue_on_error: true
+          - if:
+              - condition: template
+                value_template: "{{ adb_ok }}"
+            then:
+              - action: androidtv.adb_command
+                target:
+                  entity_id: "{{ adb }}"
+                data:
+                  command: input keyevent KEYCODE_SLEEP
+                continue_on_error: true
+            else:
+              - if:
+                  - condition: template
+                    value_template: "{{ gtv_on }}"
+                then:
+                  - action: media_player.turn_off
+                    target:
+                      entity_id: media_player.master_bedroom_tv_3
+                    continue_on_error: true
+          - wait_template: "{{ not is_state('media_player.samsung_serif_tv_43_qa43ls01tawxxy', 'on') }}"
+            timeout:
+              seconds: 10
+            continue_on_timeout: true
+          - if:
+              - condition: state
+                entity_id: media_player.samsung_serif_tv_43_qa43ls01tawxxy
+                state: "on"
+            then:
+              - action: media_player.turn_off
+                target:
+                  entity_id: media_player.samsung_serif_tv_43_qa43ls01tawxxy
+                continue_on_error: true
         else:
-          - action: media_player.turn_on
-            target:
-              entity_id: media_player.master_bedroom_tv_3
-            continue_on_error: true
-          - action: media_player.turn_on
-            target:
-              entity_id: media_player.samsung_serif_tv_43_qa43ls01tawxxy
-            continue_on_error: true
-          - action: androidtv.adb_command
-            target:
-              entity_id: media_player.android_tv_10_0_6_105
-            data:
-              command: input keyevent KEYCODE_WAKEUP; sleep 1; cmd hdmi_control onetouchplay
-            continue_on_error: true
+          - if:
+              - condition: template
+                value_template: "{{ adb_ok }}"
+            then:
+              - action: androidtv.adb_command
+                target:
+                  entity_id: "{{ adb }}"
+                data:
+                  command: input keyevent KEYCODE_WAKEUP; sleep 1; cmd hdmi_control onetouchplay
+                continue_on_error: true
+            else:
+              - action: media_player.turn_on
+                target:
+                  entity_id: media_player.master_bedroom_tv_3
+                continue_on_error: true

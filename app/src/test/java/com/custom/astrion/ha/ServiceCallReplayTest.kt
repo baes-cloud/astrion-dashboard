@@ -26,4 +26,15 @@ class ServiceCallReplayTest {
         assertFalse(ServiceCall("lock", "unlock", "lock.front").replaysSafely)
         assertFalse(ServiceCall("input_boolean", "toggle", "input_boolean.x").replaysSafely)
     }
+
+    @org.junit.Test
+    fun nestedConfigDataStaysJson() {
+        val call = ServiceCall.fromConfig(
+            "script.turn_on", "script.tv_open_app",
+            mapOf("variables" to mapOf("package" to "au.net.abc.iview", "ids" to listOf(1, 2))),
+        )
+        val vars = call.data["variables"] as kotlinx.serialization.json.JsonObject
+        org.junit.Assert.assertEquals("au.net.abc.iview", (vars["package"] as kotlinx.serialization.json.JsonPrimitive).content)
+        org.junit.Assert.assertTrue(vars["ids"] is kotlinx.serialization.json.JsonArray)
+    }
 }
