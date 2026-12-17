@@ -7,8 +7,8 @@
 # the smart lock and arrival unlock without interfering with TV targeting.
 #
 # RMM anti-wall-bleed gate applies ONLY in the borderline doorway zone
-# (bedroom_proxy_m > 2.5m), so once a remote is clearly inside the bedroom
-# (<= 2.5m), BLE wins unconditionally even if RMM loses you while someone
+# (bedroom_proxy_m > 2.0m), so once a remote is clearly inside the bedroom
+# (<= 2.0m), BLE wins unconditionally even if RMM loses you while someone
 # else is in the Club. Degrades gracefully if any single proxy or sensor fails.
 
 input_select:
@@ -48,7 +48,7 @@ template:
           {%- if ovr in ['bedroom', 'club'] -%}
             {{ ovr }}
           {%- elif bed_ok and club_ok -%}
-            {%- if bed_d <= 2.5 and bed_d < club_d -%}
+            {%- if bed_d <= 2.0 and bed_d < club_d -%}
               bedroom
             {%- elif bed_d <= 3.7 and bed_d < club_d -%}
               {{ 'club' if (not bed_occ and club_occ) else 'bedroom' }}
@@ -56,7 +56,7 @@ template:
               club
             {%- endif -%}
           {%- elif bed_ok -%}
-            {%- if bed_d <= 2.5 -%}
+            {%- if bed_d <= 2.0 -%}
               bedroom
             {%- elif bed_d <= 3.7 -%}
               {{ 'bedroom' if (bed_occ or not club_occ) else 'club' }}
@@ -95,7 +95,7 @@ template:
           {%- if ovr in ['bedroom', 'club'] -%}
             {{ ovr }}
           {%- elif bed_ok and club_ok -%}
-            {%- if bed_d <= 2.5 and bed_d < club_d -%}
+            {%- if bed_d <= 2.0 and bed_d < club_d -%}
               bedroom
             {%- elif bed_d <= 3.7 and bed_d < club_d -%}
               {{ 'club' if (not bed_occ and club_occ) else 'bedroom' }}
@@ -103,7 +103,7 @@ template:
               club
             {%- endif -%}
           {%- elif bed_ok -%}
-            {%- if bed_d <= 2.5 -%}
+            {%- if bed_d <= 2.0 -%}
               bedroom
             {%- elif bed_d <= 3.7 -%}
               {{ 'bedroom' if (bed_occ or not club_occ) else 'club' }}
