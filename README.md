@@ -7,7 +7,7 @@ Written from scratch in Kotlin and Jetpack Compose to replace the stock `HaRemot
 No cloud, no WebView, no vendor lock-in.
 
 [![CI](https://github.com/baes-cloud/astrion-dashboard/actions/workflows/ci.yml/badge.svg)](https://github.com/baes-cloud/astrion-dashboard/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-v1.6.0-8CBDB5)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v1.7.4-8CBDB5)](CHANGELOG.md)
 ![Android 8.1](https://img.shields.io/badge/Android-8.1%20(API%2027)-3DDC84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?logo=kotlin&logoColor=white)
 ![Home Assistant](https://img.shields.io/badge/Home%20Assistant-WebSocket%20API-18BCF2?logo=homeassistant&logoColor=white)
@@ -35,6 +35,7 @@ Astrion replaces the whole rendering layer. It still speaks to Home Assistant ex
 | Floorplan | None | Sun-synced, lit rooms, radar, vacuum |
 | Music | Basic player | Music Assistant search, queue, shelves, multi-room |
 | Plex | None | Search, posters and one-tap play on the TV |
+| Room-aware TV | None | Built-in BLE iBeacon + Bermuda routes TV, volume & Plex by room |
 | Screen off the dock | Timeout forced to "never" | Screensaver, then off (measured −6 %/h fixed) |
 | Help for guests | None | Built-in guide with a hands-on walkthrough |
 | HA goes down | Stuck until rebooted | Reconnects on its own, never needs a reboot |
@@ -108,6 +109,14 @@ The plan follows the sun. As it drops, a shade darkens the flat, and every light
 
 - **Music:** type an artist, album, song, playlist or station. Results come from every Music Assistant provider, including your library and Spotify.
 - **Plex:** search as you type, or open a library as a poster grid (A–Z, recently added, unwatched) with watched ticks. Films play in one tap, and shows open to seasons and episodes.
+
+### 📡 Room-aware TV control
+
+Carry a remote into the bedroom and every TV control follows you there; carry it back out and it returns to the living room TV.
+
+- **Built-in BLE iBeacon:** each remote broadcasts a steady 4 Hz Apple iBeacon (`ble_beacon` in `device.json`, ~18 MB RAM) picked up by ESP32 BLE proxies and Home Assistant's Bermuda integration (optionally fused with mmWave occupancy to block wall-bleed).
+- **Automatic TV routing (`tv_routing`):** watches the remote's HA room sensor even while the screen is off so the first press is instant — dynamically routing the D-pad, volume/mute, colour app shortcuts (Plex, Jellyfin, ABC iview), combined TV + Google TV power toggle, TV card and Plex browser to the right room.
+- **Tap-to-override pill:** the TV card shows `CLUB TV · AUTO` / `BEDROOM TV · AUTO`; tap to pin either TV manually, and docking resets it back to `AUTO`.
 
 ### 🙋 A guide for guests (hold ☰)
 
