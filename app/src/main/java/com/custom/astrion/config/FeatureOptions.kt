@@ -19,6 +19,8 @@ class FeatureOptions(options: Map<String, Any?>, defaults: Map<String, Any?>) {
     val power = PowerOptions(block(options, "power"))
     val alarm = AlarmOptions(block(options, "alarm"))
     val ir = IrOptions(block(options, "ir_mode"))
+    val bleBeacon = BleBeaconOptions(block(options, "ble_beacon"))
+    val tvRouting = TvRoutingOptions.from(block(options, "tv_routing"))
 
     companion object {
         @Suppress("UNCHECKED_CAST")
@@ -172,4 +174,100 @@ class IrOptions(val raw: Map<String, Any?>) {
     val repeat = (raw.int("repeat") ?: 1).coerceIn(1, 5)
     val toggleKey = raw.str("toggle_key") ?: "MENU"
     val toggleLong = raw.bool("toggle_long") ?: false
+}
+
+/**
+ * BLE iBeacon transmitter config (`ble_beacon` block).
+ *
+ * Shared UUID/timings live in dashboard.json; each remote's `device.json`
+ * turns it on and sets its own `major` (e.g. 141 or 227) so Bermuda tracks
+ * every remote independently.
+ */
+data class BleBeaconOptions(
+    val enabled: Boolean,
+    val uuid: String?,
+    val major: Int,
+    val minor: Int,
+    val txPowerAt1m: Int,
+    val burstSeconds: Int,
+    val sleepGraceSeconds: Int,
+) {
+    constructor(raw: Map<String, Any?>) : this(
+        enabled = raw.bool("enabled") ?: false,
+        uuid = raw.str("uuid"),
+        major = (raw.int("major") ?: 0).coerceIn(0, 65535),
+        minor = (raw.int("minor") ?: 1).coerceIn(0, 65535),
+        txPowerAt1m = (raw.int("tx_power_at_1m") ?: -59).coerceIn(-100, 20),
+        burstSeconds = (raw.int("burst_seconds") ?: 15).coerceIn(3, 120),
+        sleepGraceSeconds = (raw.int("sleep_grace_seconds") ?: 120).coerceIn(0, 3600),
+    )
+
+    val isConfigured: Boolean get() = enabled && !uuid.isNullOrBlank()
+}
+
+/**
+ * One TV destination (e.g. Club Google TV Streamer vs Bedroom Google TV).
+ */
+data class TvProfile(
+    val id: String,
+    val label: String,
+    val remoteEntity: String,
+    val mediaEntity: String,
+    val adbEntity: String?,
+    val playEntity: String?,
+    val artEntities: List<String>,
+    /** `"media_player"` (e.g. Sonos) or `"remote"` (sends VOLUME_UP/DOWN/MUTE). */
+    val volumeMode: String,
+    val volumeEntity: String?,
+    val cornerButton: Boolean,
+    /** Optional HA script (e.g. `script.bedroom_tv_power_toggle`) that powers both Samsung + Google TV. */
+    val powerScript: String? = null,
+    /** Optional Samsung TV entity so the TV card power button reflects screen state even if Google TV sleeps. */
+    val screenEntity: String? = null,
+) {
+    companion object {
+        fun from(id: String, raw: Map<String, Any?>): TvProfile? {
+            val remote = raw.str("remote_entity") ?: return null
+            val media = raw.str("media_entity") ?: remote
+            return TvProfile(
+                id = id,
+                label = raw.str("label") ?: id.replaceFirstChar(Char::uppercase),
+                remoteEntity = remote,
+                mediaEntity = media,
+                adbEntity = raw.str("adb_entity")?.takeIf { it.isNotBlank() },
+                playEntity = raw.str("play_entity")?.takeIf { it.isNotBlank() },
+                artEntities = raw.strings("art_entities"),
+                volumeMode = raw.str("volume_mode") ?: "media_player",
+                volumeEntity = raw.str("volume_entity")?.takeIf { it.isNotBlank() },
+                cornerButton = raw.bool("corner_button") ?: (id == "club"),
+                powerScript = raw.str("power_script")?.takeIf { it.isNotBlank() },
+                screenEntity = raw.str("screen_entity")?.takeIf { it.isNotBlank() },
+            )
+        }
+    }
+}
+
+/**
+ * Room-aware TV routing (`tv_routing` block).
+ *
+ * Watches [roomEntity] in Home Assistant (per remote via `device.json`): only
+ * when its state matches [bedroomState] does the remote target [bedroom]; all
+ * other states (club, kitchen, unknown, unavailable) default to [club].
+ */
+data class TvRoutingOptions(
+    val roomEntity: String?,
+    val bedroomState: String,
+    val club: TvProfile?,
+    val bedroom: TvProfile?,
+) {
+    val isEnabled: Boolean get() = !roomEntity.isNullOrBlank() && club != null && bedroom != null
+
+    companion object {
+        fun from(raw: Map<String, Any?>): TvRoutingOptions = TvRoutingOptions(
+            roomEntity = raw.str("room_entity")?.takeIf { it.isNotBlank() },
+            bedroomState = raw.str("bedroom_state") ?: "bedroom",
+            club = TvProfile.from("club", FeatureOptions.block(raw, "club")),
+            bedroom = TvProfile.from("bedroom", FeatureOptions.block(raw, "bedroom")),
+        )
+    }
 }

@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -28,6 +29,7 @@ import androidx.compose.ui.unit.sp
 import com.custom.astrion.cards.CardConfig
 import com.custom.astrion.cards.CardContext
 import com.custom.astrion.cards.CardRenderer
+import com.custom.astrion.input.TvFocus
 import com.custom.astrion.ui.ArtCache
 import com.custom.astrion.ui.AstrionTheme
 import com.custom.astrion.ui.rememberPageVisits
@@ -122,7 +124,11 @@ class PlexCard : CardRenderer {
     @Suppress("UNCHECKED_CAST")
     @Composable
     override fun Render(config: CardConfig, ctx: CardContext) {
-        val target = remember(config) { PlexTarget.from(config) } ?: return
+        val tvOpts by TvFocus.options.collectAsState()
+        val tvOverride by TvFocus.manualOverride.collectAsState()
+        val roomState = tvOpts.roomEntity?.let { ctx.entity(it)?.state }
+        val activeTv = remember(tvOpts, tvOverride, roomState) { TvFocus.activeProfile { ctx.entity(it) } }
+        val target = remember(config, activeTv) { PlexTarget.from(config, activeTv) } ?: return
         val host = target.host
         val token = target.token
         val limit = config.int("limit", 10).coerceIn(1, 30)

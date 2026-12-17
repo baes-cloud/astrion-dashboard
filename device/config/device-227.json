@@ -1,0 +1,13 @@
+{
+ "power": {
+  "report_entity": "sensor.club_remote_227_battery",
+  "report_name": "Club remote 227"
+ },
+ "ble_beacon": {
+  "enabled": true,
+  "major": 227
+ },
+ "tv_routing": {
+  "room_entity": "sensor.astrion_227_tv_target"
+ }
+}

@@ -1,6 +1,14 @@
 {
  "power": {
   "report_entity": "sensor.club_remote_141_battery",
-  "report_name": "Club remote 141"
+  "report_name": "Club remote 141",
+  "screen_timeout_seconds": -1
+ },
+ "ble_beacon": {
+  "enabled": true,
+  "major": 141
+ },
+ "tv_routing": {
+  "room_entity": "sensor.astrion_141_tv_target"
  }
 }

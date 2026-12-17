@@ -2,6 +2,7 @@ package com.custom.astrion.cards.impl
 
 import com.custom.astrion.cards.CardConfig
 import com.custom.astrion.cards.CardContext
+import com.custom.astrion.config.TvProfile
 import com.custom.astrion.ha.ServiceCall
 import com.custom.astrion.ui.ArtCache
 import kotlinx.coroutines.Dispatchers
@@ -28,17 +29,21 @@ internal class PlexTarget(
     private val adbEntity: String?,
     private val tvEntity: String?,
     private val wakeTimeoutMs: Long,
+    private val remoteEntity: String? = null,
+    private val tvLabel: String? = null,
 ) {
     companion object {
-        fun from(config: CardConfig): PlexTarget? {
+        fun from(config: CardConfig, profile: TvProfile? = null): PlexTarget? {
             val host = config.string("host")?.trimEnd('/') ?: return null
             return PlexTarget(
                 host = host,
                 token = config.string("token").orEmpty(),
-                playEntity = config.string("play_entity"),
-                adbEntity = config.string("adb_entity"),
-                tvEntity = config.string("tv_entity"),
+                playEntity = if (profile != null) profile.playEntity else config.string("play_entity"),
+                adbEntity = if (profile != null) profile.adbEntity else config.string("adb_entity"),
+                tvEntity = if (profile != null) profile.mediaEntity else config.string("tv_entity"),
                 wakeTimeoutMs = config.int("wake_timeout", 25).coerceIn(5, 60) * 1000L,
+                remoteEntity = profile?.remoteEntity,
+                tvLabel = profile?.label,
             )
         }
 
@@ -62,14 +67,40 @@ internal class PlexTarget(
             status("Plex server unreachable")
             return false
         }
+        val targetName = tvLabel ?: "the TV"
         if (adbEntity == null) {
-            // No ADB bridge configured: the old session-only path.
-            val entity = playEntity ?: return false
-            val id = "plex://$mid/${item.ratingKey}" + if (item.resume) "?resume=1" else ""
-            ctx.client.callService(
-                ServiceCall.of("media_player", "play_media", entity, "media_content_type" to item.type, "media_content_id" to id)
-            )
-            return true
+            // No ADB bridge configured on this TV yet: wake & open Plex via
+            // androidtv_remote activity, and if a Plex session entity comes up,
+            // send play_media to it as well.
+            if (remoteEntity != null) {
+                status("Opening Plex on $targetName…")
+                ctx.client.callService(
+                    ServiceCall.of("remote", "turn_on", remoteEntity, "activity" to PLEX_APP),
+                    confirm = false,
+                )
+            }
+            val entity = playEntity
+            if (entity != null) {
+                val ready = if (isAsleep(ctx.entity(entity)?.state)) {
+                    withTimeoutOrNull(6_000L) {
+                        while (isAsleep(ctx.entity(entity)?.state)) delay(500)
+                        true
+                    } == true
+                } else true
+                if (ready) {
+                    val id = "plex://$mid/${item.ratingKey}" + if (item.resume) "?resume=1" else ""
+                    ctx.client.callService(
+                        ServiceCall.of("media_player", "play_media", entity, "media_content_type" to item.type, "media_content_id" to id)
+                    )
+                    status("Playing on $targetName")
+                    return true
+                }
+            }
+            if (remoteEntity != null) {
+                status("Opened Plex on $targetName")
+                return true
+            }
+            return false
         }
         status("Starting ${item.title}…")
         // ADB can't reach a sleeping TV, so wake it over the androidtv_remote
@@ -77,14 +108,14 @@ internal class PlexTarget(
         if (isAsleep(ctx.entity(adbEntity)?.state)) {
             if (tvEntity != null) {
                 ctx.client.callService(ServiceCall(domain = "media_player", service = "turn_on", entityId = tvEntity))
-                status("Waking the TV…")
+                status("Waking $targetName…")
             }
             val awake = withTimeoutOrNull(wakeTimeoutMs) {
                 while (isAsleep(ctx.entity(adbEntity)?.state)) delay(500)
                 true
             }
             if (awake == null) {
-                status("TV didn't wake. Try again")
+                status("$targetName didn't wake. Try again")
                 return false
             }
         }
@@ -102,8 +133,8 @@ internal class PlexTarget(
         val app = ctx.entity(adbEntity)?.attrString("app_id")
         status(
             when {
-                opened == true -> "Playing on the TV"
-                app != null -> "Plex didn't open on the TV (showing $app). Try again"
+                opened == true -> "Playing on $targetName"
+                app != null -> "Plex didn't open on $targetName (showing $app). Try again"
                 else -> null
             }
         )

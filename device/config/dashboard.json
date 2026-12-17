@@ -3,7 +3,7 @@
   "pages": [
     {
       "name": "Main",
-      "device_name": "BÆOREMOTE",
+      "device_name": "B\u00c6OREMOTE",
       "cards": [
         {
           "type": "clock_header",
@@ -689,7 +689,7 @@
     },
     {
       "name": "TV",
-      "device_name": "BÆOVISION",
+      "device_name": "B\u00c6OVISION",
       "cards": [
         {
           "type": "media_player",
@@ -705,7 +705,7 @@
               "entity_id": "media_player.55_the_serif_3",
               "attribute": "source",
               "is": "hdmi2",
-              "title": "PC · HDMI 2",
+              "title": "PC \u00b7 HDMI 2",
               "subtitle": "External input"
             },
             "tv_power_entity": "remote.the_club_tvv",
@@ -770,7 +770,7 @@
                 }
               },
               {
-                "name": "PC · HDMI 2",
+                "name": "PC \u00b7 HDMI 2",
                 "glyph": "tv",
                 "confirm": true,
                 "service": "media_player.select_source",
@@ -885,7 +885,7 @@
     },
     {
       "name": "Media",
-      "device_name": "BÆOSOUND",
+      "device_name": "B\u00c6OSOUND",
       "cards": [
         {
           "type": "swipe_stack",
@@ -896,9 +896,9 @@
               "Zones"
             ],
             "device_names": [
-              "BÆOSOUND",
-              "BÆOSOUND",
-              "BÆOZONE"
+              "B\u00c6OSOUND",
+              "B\u00c6OSOUND",
+              "B\u00c6OZONE"
             ],
             "cards": [
               {
@@ -1039,7 +1039,7 @@
                   "toggles": [
                     {
                       "entity_id": "input_boolean.music_follows_me",
-                      "name": "BÆOLINK",
+                      "name": "B\u00c6OLINK",
                       "icon": "wordmark"
                     }
                   ],
@@ -1075,7 +1075,7 @@
     },
     {
       "name": "Climate",
-      "device_name": "BÆOLIVING",
+      "device_name": "B\u00c6OLIVING",
       "cards": [
         {
           "type": "climate",
@@ -1668,8 +1668,8 @@
       "SCENE": "Media",
       "AC": "Climate",
       "CURTAIN": "TV/Plex (curtain)",
-      "PAGE_UP": "Page ▲",
-      "PAGE_DOWN": "Page ▼",
+      "PAGE_UP": "Page \u25b2",
+      "PAGE_DOWN": "Page \u25bc",
       "UP": "Arrows"
     },
     "hide": [
@@ -1693,7 +1693,7 @@
         "steps": [
           "Press Light. The map shows the flat from above.",
           "Tap a bulb to switch it. Hold it for brightness and colour.",
-          "Tap a scene (Tokyo, Soho…) to set the whole room at once.",
+          "Tap a scene (Tokyo, Soho\u2026) to set the whole room at once.",
           "Hold Light to turn everything off."
         ]
       },
@@ -1703,7 +1703,7 @@
         "steps": [
           "Press Media.",
           "Tap a mix, like GAYFM or Glitterbox.",
-          "Hold OK to pause or play. Volume + and − work from any page."
+          "Hold OK to pause or play. Volume + and \u2212 work from any page."
         ]
       },
       {
@@ -1729,7 +1729,7 @@
         "title": "Talk to it",
         "icon": "voice",
         "steps": [
-          "On the dock, say “Hey Pikachu”. It beeps, then just talk.",
+          "On the dock, say \u201cHey Pikachu\u201d. It beeps, then just talk.",
           "Off the dock, press the mic button first.",
           "Plain sentences and questions are fine."
         ]
@@ -1757,7 +1757,7 @@
         "steps": [
           "Press Climate for the aircon and blinds.",
           "Hold Climate to turn the aircon on or off from any page.",
-          "Hold Page ▲ or Page ▼ to open or close the blinds."
+          "Hold Page \u25b2 or Page \u25bc to open or close the blinds."
         ]
       },
       {
@@ -1766,7 +1766,7 @@
         "steps": [
           "Press Media and tap Zones at the top.",
           "Tap a room's link button to play the Club's music there too. Tap again to drop it.",
-          "BÆOLINK on: the music follows you from room to room."
+          "B\u00c6OLINK on: the music follows you from room to room."
         ]
       },
       {
@@ -1781,9 +1781,9 @@
         "title": "The TV won't respond",
         "icon": "remote",
         "steps": [
-          "Press Menu ☰ once. The remote now works the Samsung TV directly, like its own remote.",
+          "Press Menu \u2630 once. The remote now works the Samsung TV directly, like its own remote.",
           "The screen adds TV, HDMI, Source and Menu buttons.",
-          "Press Menu ☰ again to go back to normal."
+          "Press Menu \u2630 again to go back to normal."
         ]
       },
       {
@@ -1791,9 +1791,52 @@
         "icon": "help",
         "steps": [
           "Back closes whatever is open.",
-          "Hold Menu ☰ to get this guide back."
+          "Hold Menu \u2630 to get this guide back."
         ]
       }
     ]
+  },
+  "ble_beacon": {
+    "enabled": false,
+    "uuid": "a5710400-b001-4a57-b001-000000000001",
+    "minor": 1,
+    "tx_power_at_1m": -59,
+    "burst_seconds": 15,
+    "sleep_grace_seconds": 120
+  },
+  "tv_routing": {
+    "bedroom_state": "bedroom",
+    "club": {
+      "label": "Club TV",
+      "remote_entity": "remote.the_club_tvv",
+      "media_entity": "media_player.the_club_tvv",
+      "adb_entity": "media_player.club_android_tv_10_0_0_248_club_tv",
+      "play_entity": "media_player.plex_plex_for_android_tv_tv",
+      "art_entities": [
+        "media_player.plex_plex_for_android_tv_tv",
+        "media_player.the_club_tv"
+      ],
+      "volume_mode": "media_player",
+      "volume_entity": "media_player.club",
+      "corner_button": true,
+      "power_script": "script.club_tv_power_toggle",
+      "screen_entity": "media_player.the_serif_qa55ls01dawxxy"
+    },
+    "bedroom": {
+      "label": "Bedroom TV",
+      "remote_entity": "remote.master_bedroom_tv",
+      "media_entity": "media_player.master_bedroom_tv_3",
+      "adb_entity": "media_player.android_tv_10_0_6_105",
+      "play_entity": "media_player.plex_cococloud_plex_for_android_tv_the_tv",
+      "art_entities": [
+        "media_player.master_bedroom_tv_3",
+        "media_player.master_bedroom_tv"
+      ],
+      "volume_mode": "remote",
+      "volume_entity": "remote.master_bedroom_tv",
+      "corner_button": false,
+      "power_script": "script.bedroom_tv_power_toggle",
+      "screen_entity": "media_player.samsung_serif_tv_43_qa43ls01tawxxy"
+    }
   }
 }

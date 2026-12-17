@@ -3,6 +3,7 @@ package com.custom.astrion.cards.impl
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -35,6 +36,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -67,6 +69,7 @@ import com.custom.astrion.cards.CardRegistry
 import com.custom.astrion.cards.CardRenderer
 import com.custom.astrion.ha.EntityState
 import com.custom.astrion.ha.ServiceCall
+import com.custom.astrion.input.TvFocus
 import com.custom.astrion.ui.ArtCache
 import com.custom.astrion.ui.AstrionTheme
 import com.custom.astrion.ui.Fader
@@ -215,20 +218,29 @@ class MediaPlayerCard : CardRenderer {
     @Suppress("UNCHECKED_CAST")
     @Composable
     private fun TvCard(config: CardConfig, ctx: CardContext, entityId: String) {
+        val tvOpts by TvFocus.options.collectAsState()
+        val tvOverride by TvFocus.manualOverride.collectAsState()
+        val roomState = tvOpts.roomEntity?.let { ctx.entity(it)?.state }
+        val activeTv = remember(tvOpts, tvOverride, roomState) { TvFocus.activeProfile { ctx.entity(it) } }
+
+        val effectiveEntityId = activeTv?.let { it.adbEntity ?: it.mediaEntity } ?: entityId
         val apps = remember(config) { (config.options["apps"] as? List<Map<String, Any?>>) ?: emptyList() }
-        val players = remember(config) { config.stringList("art_entities") }
-        val alsoOnEntries = remember(config) {
-            when (val raw = config.options["also_on"]) {
+        val players = remember(config, activeTv) {
+            activeTv?.artEntities?.takeIf { it.isNotEmpty() } ?: config.stringList("art_entities")
+        }
+        val alsoOnEntries = remember(config, activeTv) {
+            if (activeTv != null && activeTv.id != "club") emptyList()
+            else when (val raw = config.options["also_on"]) {
                 is Map<*, *> -> listOf(raw)
                 is List<*> -> raw.filterIsInstance<Map<*, *>>()
                 else -> emptyList()
             }
         }
-        val session by remember(config, ctx) {
+        val session by remember(config, ctx, effectiveEntityId, players, alsoOnEntries) {
             derivedStateOf {
                 val activeAlsoOn = alsoOnEntries.firstOrNull { alsoOn(it, ctx) }
                 resolveTvSession(
-                    ctx.entity(entityId),
+                    ctx.entity(effectiveEntityId),
                     players.mapNotNull { ctx.entity(it) }.filterNot { it.isUnavailable },
                     apps,
                     activeAlsoOn,
@@ -237,11 +249,17 @@ class MediaPlayerCard : CardRenderer {
         }
         val art = rememberArt(ctx, session.artPath)
         val footer = remember(config) { config.options["footer"] as? Map<String, Any?> }
-        val corner = remember(config) { config.options["corner_button"] as? Map<String, Any?> }
-        val audioEntity = config.string("audio_entity")
+        val corner = remember(config, activeTv) {
+            if (activeTv != null && !activeTv.cornerButton) null
+            else config.options["corner_button"] as? Map<String, Any?>
+        }
+        val audioEntity = if (activeTv != null && activeTv.volumeMode == "remote") null else config.string("audio_entity")
         val audioName = config.string("audio_name") ?: "Club"
-        val tvPowerRemote = config.string("tv_power_entity")
-        val tvAudioBtn = remember(config) { config.options["tv_audio_button"] as? Map<String, Any?> }
+        val tvPowerRemote = activeTv?.remoteEntity ?: config.string("tv_power_entity")
+        val tvAudioBtn = remember(config, activeTv) {
+            if (activeTv != null && !activeTv.cornerButton) null
+            else config.options["tv_audio_button"] as? Map<String, Any?>
+        }
 
         ArtBackdrop(art, washPx = 6) {
             Box(Modifier.fillMaxWidth()) {
@@ -249,6 +267,14 @@ class MediaPlayerCard : CardRenderer {
                     modifier = Modifier.fillMaxWidth().padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    activeTv?.let { profile ->
+                        TvTargetPill(
+                            label = profile.label,
+                            isBedroom = profile.id == "bedroom",
+                            isPinned = tvOverride != null,
+                            onClick = { TvFocus.cycleOverride(profile.id) },
+                        )
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         SessionArt(art, session, config.string("placeholder"))
                         Spacer(Modifier.width(12.dp))
@@ -256,9 +282,12 @@ class MediaPlayerCard : CardRenderer {
                         SessionInfo(ctx, session, Modifier.weight(1f).padding(end = endReserve))
                     }
 
-                    // Embedded Club volume fader + explicit matte "TV Audio" pill.
+                    // Embedded Club volume fader + explicit matte "TV Audio" pill,
+                    // or compact remote Vol-/Mute/Vol+ buttons when controlling Bedroom TV.
                     if (audioEntity != null) {
                         TvAudioStrip(ctx, audioEntity, audioName, tvAudioBtn ?: corner)
+                    } else if (activeTv != null && activeTv.volumeMode == "remote" && activeTv.volumeEntity != null) {
+                        RemoteVolumeStrip(ctx, activeTv.volumeEntity, activeTv.label)
                     }
 
                     footer?.let { f ->
@@ -295,15 +324,24 @@ class MediaPlayerCard : CardRenderer {
                 }
 
                 if (tvPowerRemote != null) {
-                    val tvIsOn = session.state != TvState.OFF
+                    val screenOn = activeTv?.screenEntity?.let { ctx.entity(it)?.isOn == true } == true
+                    val tvIsOn = session.state != TvState.OFF || screenOn
                     HitTarget(
                         visual = 38.dp,
                         enabled = ctx.connected,
                         onClick = {
-                            ctx.client.callService(
-                                ServiceCall.of("remote", "send_command", tvPowerRemote, "command" to "POWER"),
-                                confirm = true,
-                            )
+                            val powerScript = activeTv?.powerScript
+                            if (powerScript != null) {
+                                ctx.client.callService(
+                                    ServiceCall("script", "turn_on", powerScript, label = "${activeTv.label} power"),
+                                    confirm = true,
+                                )
+                            } else {
+                                ctx.client.callService(
+                                    ServiceCall.of("remote", "send_command", tvPowerRemote, "command" to "POWER"),
+                                    confirm = true,
+                                )
+                            }
                         },
                         modifier = Modifier.align(Alignment.TopEnd).padding(6.dp),
                         face = Modifier
@@ -319,6 +357,86 @@ class MediaPlayerCard : CardRenderer {
                     }
                 } else if (corner != null && audioEntity == null) {
                     CornerButton(ctx, corner, Modifier.align(Alignment.TopEnd).padding(8.dp))
+                }
+            }
+        }
+    }
+
+    /** Compact target indicator (`CLUB TV · AUTO` / `BEDROOM TV · AUTO`); tap to pin or return to Auto. */
+    @Composable
+    private fun TvTargetPill(
+        label: String,
+        isBedroom: Boolean,
+        isPinned: Boolean,
+        onClick: () -> Unit,
+    ) {
+        val bg = when {
+            isBedroom -> AstrionTheme.accentStrong.copy(alpha = 0.28f)
+            isPinned -> AstrionTheme.colors.void.copy(alpha = 0.55f)
+            else -> AstrionTheme.colors.void.copy(alpha = 0.32f)
+        }
+        val borderColor = if (isBedroom || isPinned) AstrionTheme.accent.copy(alpha = 0.55f) else Color.Transparent
+        val suffix = if (isPinned) " · PINNED" else " · AUTO"
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(100.dp))
+                .background(bg)
+                .border(1.dp, borderColor, RoundedCornerShape(100.dp))
+                .tap(onClick = onClick)
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Text(
+                text = label.uppercase() + suffix,
+                color = if (isBedroom) AstrionTheme.accent else AstrionTheme.textSecondary,
+                fontSize = AstrionTheme.size.label,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.8.sp,
+                maxLines = 1,
+            )
+        }
+    }
+
+    /** Compact touch volume bar for TVs controlled via remote step commands (Bedroom Google TV). */
+    @Composable
+    private fun RemoteVolumeStrip(ctx: CardContext, remoteEntity: String, label: String) {
+        fun send(cmd: String) {
+            ctx.client.callService(
+                ServiceCall.of("remote", "send_command", remoteEntity, "command" to cmd),
+                confirm = false,
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "$label Audio",
+                color = AstrionTheme.textSecondary,
+                fontSize = AstrionTheme.size.label,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            listOf("Vol −" to "VOLUME_DOWN", "Mute" to "MUTE", "Vol +" to "VOLUME_UP").forEach { (text, cmd) ->
+                Box(
+                    modifier = Modifier
+                        .height(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(AstrionTheme.controlBg)
+                        .tap(enabled = ctx.connected) { send(cmd) }
+                        .padding(horizontal = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = text,
+                        color = AstrionTheme.textOnControl,
+                        fontSize = AstrionTheme.size.label,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 }
             }
         }

@@ -21,6 +21,7 @@ val viewModelModule = module {
             client = get(),
             motionWake = get(),
             configRepo = get(),
+            bleBeacon = get(),
         )
     }
     viewModel {

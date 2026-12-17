@@ -223,7 +223,11 @@ class ButtonGridCard : CardRenderer {
         val service = b["service"] as? String ?: return
         val data = (b["data"] as? Map<String, Any?>).orEmpty()
         val confirm = b["confirm"] as? Boolean ?: false
-        ctx.client.callService(ServiceCall.fromConfig(service, b["entity_id"] as? String, data), confirm = confirm)
+        val entityId = b["entity_id"] as? String
+        val label = b["name"] as? String
+        val call = com.custom.astrion.input.TvFocus.rewriteButtonCall(service, entityId, data, label) { ctx.entity(it) }
+            ?: ServiceCall.fromConfig(service, entityId, data)
+        ctx.client.callService(call, confirm = confirm)
     }
 
     @OptIn(ExperimentalFoundationApi::class)

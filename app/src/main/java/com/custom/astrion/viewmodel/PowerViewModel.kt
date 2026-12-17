@@ -13,8 +13,11 @@ import com.custom.astrion.config.AppConfig
 import com.custom.astrion.config.AppConfigRepository
 import com.custom.astrion.ha.ConnectionState
 import com.custom.astrion.ha.HaClient
+import com.custom.astrion.input.TvFocus
 import com.custom.astrion.power.Battery
+import com.custom.astrion.power.BleBeaconController
 import com.custom.astrion.power.MotionWakeController
+import com.custom.astrion.power.NoOpBleBeacon
 import com.custom.astrion.power.PowerEffect
 import com.custom.astrion.power.PowerInput
 import com.custom.astrion.power.PowerMachine
@@ -80,6 +83,7 @@ class PowerViewModel(
     private val motionWake: MotionWakeController,
     private val configRepo: AppConfigRepository,
     private val clock: () -> Long = { SystemClock.elapsedRealtime() },
+    private val bleBeacon: BleBeaconController = NoOpBleBeacon,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(PowerUiState())
@@ -118,8 +122,9 @@ class PowerViewModel(
         enforceScreenTimeout()
 
         viewModelScope.launch {
-            configRepo.configFlow.collect {
+            configRepo.configFlow.collect { result ->
                 enforceScreenTimeout()
+                bleBeacon.configure(result.config.features.bleBeacon)
                 dispatch(PowerInput.Tick(clock()))
             }
         }
@@ -141,6 +146,7 @@ class PowerViewModel(
     /** Folds [input] into the machine, then applies what changed. Safe from any thread. */
     private fun dispatch(input: PowerInput) {
         val effects = synchronized(lock) {
+            val prevDocked = machine.docked
             val cfg = PowerSettings.from(currentConfig())
             val step = PowerMachine.reduce(machine, input, cfg)
             val s = step.state
@@ -164,6 +170,14 @@ class PowerViewModel(
                 )
             }
             apply(out)
+            bleBeacon.setAwake(awake = s.screenOn, docked = s.docked)
+            if (input is PowerInput.Motion || (!prevDocked && !s.docked && input is PowerInput.Activity)) {
+                bleBeacon.burst()
+            }
+            if (!prevDocked && s.docked) {
+                // Docking resets any temporary manual TV target override back to Auto.
+                TvFocus.clearOverride()
+            }
             scheduleTick(s, cfg, input.nowMs)
             step.effects
         }
@@ -235,6 +249,7 @@ class PowerViewModel(
             spec.unlessEntity?.let { ids += it }
         }
         ids += config.features.power.screenOffEntities
+        config.features.tvRouting.roomEntity?.let { ids += it }
         DoorbellSpec.parse(config.options["doorbell"])?.let { ids += it.entities }
         return ids
     }
@@ -262,6 +277,7 @@ class PowerViewModel(
     override fun onCleared() {
         runCatching { context.contentResolver.unregisterContentObserver(timeoutObserver) }
         motionWake.stop()
+        bleBeacon.stop()
         super.onCleared()
     }
 

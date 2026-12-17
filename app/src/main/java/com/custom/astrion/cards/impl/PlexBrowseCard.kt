@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.sp
 import com.custom.astrion.cards.CardConfig
 import com.custom.astrion.cards.CardContext
 import com.custom.astrion.cards.CardRenderer
+import com.custom.astrion.input.TvFocus
 import com.custom.astrion.ui.AstrionTheme
 import com.custom.astrion.ui.HitTarget
 import com.custom.astrion.ui.InWindowDialog
@@ -84,7 +85,11 @@ class PlexBrowseCard : CardRenderer {
     @Suppress("UNCHECKED_CAST")
     @Composable
     override fun Render(config: CardConfig, ctx: CardContext) {
-        val target = remember(config) { PlexTarget.from(config) } ?: return
+        val tvOpts by TvFocus.options.collectAsState()
+        val tvOverride by TvFocus.manualOverride.collectAsState()
+        val roomState = tvOpts.roomEntity?.let { ctx.entity(it)?.state }
+        val activeTv = remember(tvOpts, tvOverride, roomState) { TvFocus.activeProfile { ctx.entity(it) } }
+        val target = remember(config, activeTv) { PlexTarget.from(config, activeTv) } ?: return
         val buttons = (config.options["buttons"] as? List<Map<String, Any?>>).orEmpty()
         val machineId by produceState<String?>(config.string("machine_id"), target.host) {
             if (value == null) value = target.machineId()

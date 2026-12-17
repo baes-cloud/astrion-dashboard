@@ -4,6 +4,16 @@
 
 (nothing yet)
 
+## v1.7.3 (2026-12-17)
+
+Room-aware TV control: carry a remote into the bedroom and every TV button, volume key, app launcher and Plex panel follows you there; carry it back out and it returns to the Club TV.
+
+- **BLE iBeacon broadcaster (`BleBeacon`, `ble_beacon` config):** advertises a standard Apple iBeacon (shared UUID, per-remote `major` in `device.json`) so Home Assistant's Bermuda BLE proxies track each remote by room. Bursts at low latency for 15 s on wake, motion or undock, drops to low power while awake/docked, and pauses off-dock after sleeping to protect battery life.
+- **Room-aware TV routing (`TvFocus`, `tv_routing` config):** watches a per-remote Home Assistant room sensor (kept live even while the screen is off) and dynamically routes D-pad, Back, Home, Power, Volume/Mute, colour app keys, Watch & Inputs tiles, the TV card and Plex Browse/shelves between the Club and Bedroom TV profiles.
+- **Combined TV power toggle (`power_script` / `screen_entity`):** both the physical Power button and the TV card's power icon can call a Home Assistant script to power both the Samsung TV and Google TV on/off together, with the icon reflecting the Samsung screen's state even when Google TV is asleep.
+- **Target pill & manual override:** the TV card shows `CLUB TV · AUTO` / `BEDROOM TV · AUTO`; tapping pins either TV manually (`PINNED`), and docking resets back to `AUTO`.
+- **v1.7.1:** T-shirt glyph for wardrobe lights on the floorplan, plus floorplan light and disco ball updates.
+
 ## v1.7.0 (2026-11-20)
 
 A matte redesign, chosen element by element on the real remote, and a faster, lighter app.

@@ -16,6 +16,7 @@ import com.custom.astrion.ha.ServiceCall
 import com.custom.astrion.input.HardwareKey
 import com.custom.astrion.input.HardwareKeyRouter
 import com.custom.astrion.input.KeyDispatcher
+import com.custom.astrion.input.TvFocus
 import com.custom.astrion.input.VolumeFocus
 import com.custom.astrion.ir.IrBlaster
 import com.custom.astrion.ui.StrongHaptics
@@ -119,6 +120,7 @@ class InputViewModel(
         viewModelScope.launch {
             configRepo.configFlow.collect { result ->
                 val config = result.config
+                TvFocus.setOptions(config.features.tvRouting)
                 bindHotkeys(config.hotkeys, config.longHotkeys, config.doubleHotkeys)
             }
         }
@@ -254,11 +256,93 @@ class InputViewModel(
 
     private fun runAction(hk: HotkeyConfig): Boolean {
         val service = hk.service ?: return false
+        val tvRouting = configRepo.getCurrentResult().config.features.tvRouting
+        val activeTv = TvFocus.activeProfile { client.live[it] }
+
         // A zone picked on the Zones tab takes the volume and mute keys.
         val isVolumeKey = service == "astrion.toggle_mute" ||
             service == "media_player.volume_up" || service == "media_player.volume_down" ||
             service == "media_player.volume_mute"
-        val entityId = if (isVolumeKey) VolumeFocus.target(hk.entityId) else hk.entityId
+
+        // When no Sonos zone is pinned on the Zones tab and the active TV
+        // profile uses remote-step volume (e.g. Bedroom Google TV), send
+        // VOLUME_UP / VOLUME_DOWN / MUTE straight to that TV's remote entity.
+        if (isVolumeKey && VolumeFocus.selected.value == null && activeTv != null &&
+            activeTv.volumeMode == "remote" && activeTv.volumeEntity != null
+        ) {
+            val remoteCmd = when (service) {
+                "media_player.volume_up" -> "VOLUME_UP"
+                "media_player.volume_down" -> "VOLUME_DOWN"
+                "astrion.toggle_mute", "media_player.volume_mute" -> "MUTE"
+                else -> null
+            }
+            if (remoteCmd != null) {
+                client.callService(
+                    ServiceCall.of("remote", "send_command", activeTv.volumeEntity, "command" to remoteCmd),
+                    confirm = false,
+                )
+                return true
+            }
+        }
+
+        // Route Club TV hotkeys (D-pad, Back, Home, Power, and ADB app keys) to
+        // the active TV profile (Bedroom TV when in the bedroom, Club otherwise).
+        val clubProfile = tvRouting.club
+        if (activeTv != null && clubProfile != null) {
+            if (service == "remote.send_command" &&
+                hk.entityId == clubProfile.remoteEntity &&
+                (hk.data["command"] as? String).equals("POWER", ignoreCase = true) &&
+                activeTv.powerScript != null
+            ) {
+                client.callService(
+                    ServiceCall("script", "turn_on", activeTv.powerScript, label = "${activeTv.label} power"),
+                    confirm = true,
+                )
+                return true
+            }
+            if (activeTv.id != clubProfile.id) {
+                if (service == "remote.send_command" && hk.entityId == clubProfile.remoteEntity) {
+                    val data = hk.data.mapValues { JsonPlain.toJson(it.value) }
+                    val quiet = hk.label == null
+                    client.callService(
+                        ServiceCall("remote", "send_command", activeTv.remoteEntity, data, label = toastLabel(hk)),
+                        confirm = !quiet,
+                    )
+                    return true
+                }
+                if (service == "androidtv.adb_command" && hk.entityId == clubProfile.adbEntity) {
+                    val targetAdb = activeTv.adbEntity
+                    if (targetAdb != null) {
+                        val data = hk.data.mapValues { JsonPlain.toJson(it.value) }
+                        val quiet = hk.label == null
+                        client.callService(
+                            ServiceCall("androidtv", "adb_command", targetAdb, data, label = toastLabel(hk)),
+                            confirm = !quiet,
+                        )
+                        return true
+                    }
+                    // No ADB on this TV yet: launch app hotkeys via androidtv_remote activity.
+                    val activity = TvFocus.resolveAppActivity(hk)
+                    if (activity != null) {
+                        client.callService(
+                            ServiceCall.of("remote", "turn_on", activeTv.remoteEntity, "activity" to activity)
+                                .copy(label = "${toastLabel(hk)} (${activeTv.label})"),
+                            confirm = true,
+                        )
+                        return true
+                    }
+                    // Non-app ADB follow-ups (like HOME's `then` onetouchplay) are skipped cleanly.
+                    return false
+                }
+            }
+        }
+
+        val defaultVolumeEntity = if (isVolumeKey && activeTv?.volumeEntity != null && activeTv.volumeMode == "media_player") {
+            activeTv.volumeEntity
+        } else {
+            hk.entityId
+        }
+        val entityId = if (isVolumeKey) VolumeFocus.target(defaultVolumeEntity) else hk.entityId
 
         if (service == "astrion.toggle_mute" || service.contains("volume_") || service.contains("volume")) {
             _uiState.update {

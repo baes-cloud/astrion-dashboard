@@ -43,6 +43,14 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
+    <!-- Room-level BLE localization: advertise a lightweight iBeacon so HA's
+         Bermuda proxies know whether this remote is in the bedroom or club.
+         Install-time permissions on Android 8.1 (API 27); required=false so
+         builds still install on units without Bluetooth. -->
+    <uses-permission android:name="android.permission.BLUETOOTH" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" />
+    <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
+
     <application
         android:name=".AstrionApp"
         android:allowBackup="false"
