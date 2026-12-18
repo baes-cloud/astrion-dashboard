@@ -189,8 +189,20 @@ data class BleBeaconOptions(
     val major: Int,
     val minor: Int,
     val txPowerAt1m: Int,
+    /** Unused since v1.7.4 (one steady advertising session); still parsed so old configs load. */
     val burstSeconds: Int,
+    /** Unused since v1.7.4, see [burstSeconds]. */
     val sleepGraceSeconds: Int,
+    /**
+     * Optional HA entity that says whether the proxies hear this remote (e.g.
+     * Bermuda's `sensor.astrion_141_bermuda_area`). If it stays `unknown` or
+     * `not_home` for [healAfterSeconds] while the app is connected and awake,
+     * Bluetooth is switched off and on again: the one thing that has brought a
+     * wedged MT6580 advertiser back.
+     */
+    val watchEntity: String? = null,
+    val healAfterSeconds: Int = 180,
+    val healMinIntervalMinutes: Int = 30,
 ) {
     constructor(raw: Map<String, Any?>) : this(
         enabled = raw.bool("enabled") ?: false,
@@ -200,6 +212,9 @@ data class BleBeaconOptions(
         txPowerAt1m = (raw.int("tx_power_at_1m") ?: -59).coerceIn(-100, 20),
         burstSeconds = (raw.int("burst_seconds") ?: 15).coerceIn(3, 120),
         sleepGraceSeconds = (raw.int("sleep_grace_seconds") ?: 120).coerceIn(0, 3600),
+        watchEntity = raw.str("watch_entity")?.takeIf { it.isNotBlank() },
+        healAfterSeconds = (raw.int("heal_after_seconds") ?: 180).coerceIn(60, 3600),
+        healMinIntervalMinutes = (raw.int("heal_min_interval_minutes") ?: 30).coerceIn(5, 1440),
     )
 
     val isConfigured: Boolean get() = enabled && !uuid.isNullOrBlank()
@@ -259,6 +274,13 @@ data class TvRoutingOptions(
     val bedroomState: String,
     val club: TvProfile?,
     val bedroom: TvProfile?,
+    /**
+     * HA scripts that take the target TV as variables (`tv`, `tv_adb`,
+     * `tv_remote`, `tv_media`, `tv_screen`), e.g. `script.tv_open_app`. Keys
+     * and tiles that run one of these get the active TV added to the call, so
+     * script-driven app keys follow the room like the D-pad does.
+     */
+    val targetScripts: List<String> = emptyList(),
 ) {
     val isEnabled: Boolean get() = !roomEntity.isNullOrBlank() && club != null && bedroom != null
 
@@ -268,6 +290,7 @@ data class TvRoutingOptions(
             bedroomState = raw.str("bedroom_state") ?: "bedroom",
             club = TvProfile.from("club", FeatureOptions.block(raw, "club")),
             bedroom = TvProfile.from("bedroom", FeatureOptions.block(raw, "bedroom")),
+            targetScripts = raw.strings("target_scripts"),
         )
     }
 }

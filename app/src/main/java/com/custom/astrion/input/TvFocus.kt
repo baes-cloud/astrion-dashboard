@@ -85,9 +85,49 @@ object TvFocus {
         return MONKEY_PKG.find(cmd)?.groupValues?.get(1)
     }
 
+    /** The active TV as script variables; unset entities are left out so HA's `default()` applies. */
+    fun targetVariables(profile: TvProfile): Map<String, Any?> = buildMap {
+        put("tv", profile.id)
+        put("tv_label", profile.label)
+        put("tv_remote", profile.remoteEntity)
+        put("tv_media", profile.mediaEntity)
+        profile.adbEntity?.let { put("tv_adb", it) }
+        profile.screenEntity?.let { put("tv_screen", it) }
+    }
+
+    /**
+     * For a call to one of `tv_routing.target_scripts`, the call's data with
+     * the active TV added as variables (values the config sets itself win).
+     * `script.turn_on` carries them under `variables`; calling the script
+     * directly (`script.tv_open_app`) takes them as top-level data.
+     * Returns `null` when the call isn't to a target script, routing is off,
+     * or no script is listed.
+     */
+    @Suppress("UNCHECKED_CAST")
+    fun scriptTargetData(
+        service: String,
+        entityId: String?,
+        data: Map<String, Any?>,
+        entityLookup: (String) -> EntityState?,
+    ): Map<String, Any?>? {
+        val scripts = _options.value.targetScripts
+        if (scripts.isEmpty()) return null
+        val viaTurnOn = service == "script.turn_on" && entityId != null && entityId in scripts
+        val direct = service != "script.turn_on" && service.startsWith("script.") && service in scripts
+        if (!viaTurnOn && !direct) return null
+        val vars = targetVariables(activeProfile(entityLookup) ?: return null)
+        return if (viaTurnOn) {
+            val own = (data["variables"] as? Map<String, Any?>).orEmpty()
+            data + ("variables" to (vars + own))
+        } else {
+            vars + data
+        }
+    }
+
     /**
      * Rewrite a card button's service call (e.g. Watch & Inputs tiles for
-     * Jellyfin, Plex, ABC iview, TV Home) when targeting the Bedroom TV.
+     * Jellyfin, Plex, ABC iview, TV Home) when targeting the Bedroom TV, and
+     * add the active TV to calls to `tv_routing.target_scripts`.
      * Returns `null` if the call should run as configured.
      */
     fun rewriteButtonCall(
@@ -98,6 +138,9 @@ object TvFocus {
         entityLookup: (String) -> EntityState?,
     ): ServiceCall? {
         val opts = _options.value
+        scriptTargetData(service, entityId, data, entityLookup)?.let {
+            return ServiceCall.fromConfig(service, entityId, it)
+        }
         val club = opts.club ?: return null
         val active = activeProfile(entityLookup) ?: return null
         if (active.id == club.id) return null
@@ -107,7 +150,8 @@ object TvFocus {
                 .let { if (label != null) it.copy(label = "$label (${active.label})") else it }
         }
         if (service == "androidtv.adb_command" && entityId == club.adbEntity) {
-            val targetAdb = active.adbEntity
+            // Unavailable adb (the bedroom Chromecast loses it on reboot): launch over androidtv_remote.
+            val targetAdb = active.adbEntity?.takeUnless { entityLookup(it)?.isUnavailable ?: true }
             if (targetAdb != null) {
                 return ServiceCall.fromConfig("androidtv.adb_command", targetAdb, data)
                     .let { if (label != null) it.copy(label = "$label (${active.label})") else it }

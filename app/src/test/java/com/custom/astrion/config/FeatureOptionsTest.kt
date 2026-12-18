@@ -58,4 +58,22 @@ class FeatureOptionsTest {
         assertEquals(listOf("input_boolean.alarm_ringing"), f.alarm.entities)
         assertEquals(5, f.ir.repeat)
     }
+
+    @Test
+    fun beaconWatchAndTargetScriptsParse() {
+        val f = FeatureOptions(
+            mapOf(
+                "ble_beacon" to mapOf("enabled" to true, "uuid" to "a5710400-b001-4a57-b001-000000000001", "watch_entity" to "sensor.astrion_141_bermuda_area", "heal_after_seconds" to 5),
+                "tv_routing" to mapOf("target_scripts" to listOf("script.tv_open_app")),
+            ),
+            emptyMap(),
+        )
+        assertEquals("sensor.astrion_141_bermuda_area", f.bleBeacon.watchEntity)
+        assertEquals(60, f.bleBeacon.healAfterSeconds) // clamped: never faster than a minute
+        assertEquals(30, f.bleBeacon.healMinIntervalMinutes)
+        assertEquals(listOf("script.tv_open_app"), f.tvRouting.targetScripts)
+        val none = FeatureOptions(emptyMap(), emptyMap())
+        assertNull(none.bleBeacon.watchEntity)
+        assertTrue(none.tvRouting.targetScripts.isEmpty())
+    }
 }

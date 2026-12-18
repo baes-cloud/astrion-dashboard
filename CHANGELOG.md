@@ -2,7 +2,14 @@
 
 ## Unreleased
 
-(nothing yet)
+## v1.7.5 (2026-12-18)
+
+- **Tiles with nested data work again:** `ServiceCall.of` turned a nested `"variables": {...}` into a string, so button tiles that run `script.turn_on` with variables (the TV page's iview and Plex tiles) were rejected by Home Assistant. Maps and lists now stay JSON.
+- **Script app keys follow the room:** `tv_routing.target_scripts` lists HA scripts that get the active TV as variables (`tv`, `tv_label`, `tv_remote`, `tv_media`, `tv_adb`, `tv_screen`); config values win. Lets `script.tv_open_app` (blue/yellow keys, iview/Plex tiles) open the app on the bedroom TV.
+- **Bedroom adb can drop out:** when the active TV's adb entity is unavailable (the bedroom Chromecast forgets adb-over-network on reboot), app keys, tiles and Plex playback fall back to `remote.turn_on` with the app as activity instead of failing.
+- **Beacon self-heal:** optional `ble_beacon.watch_entity` (e.g. Bermuda's area sensor for the remote). If it stays `unknown`/`not_home` for `heal_after_seconds` (default 180) while connected with the screen on, Bluetooth is switched off and on, at most every `heal_min_interval_minutes` (default 30). Failed advertising starts now back off (30 s doubling to 10 min) instead of retrying on every power event.
+- **Bedroom TV turns off in one go:** the example Home Assistant package (`docs/astrion_room_tv.yaml`) sends both TVs their off at once; the bedroom Samsung ignores the Google TV going to sleep.
+- Repo `device/config/dashboard.json` back to literal UTF-8 (v1.7.3 had re-written Æ and · as `\u` escapes).
 
 ## v1.7.4 (2026-12-17)
 

@@ -11,6 +11,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.os.SystemClock
 import android.util.Log
 import com.custom.astrion.config.BleBeaconOptions
 import kotlinx.coroutines.CoroutineScope
@@ -28,6 +29,13 @@ interface BleBeaconController {
     fun setAwake(awake: Boolean, docked: Boolean)
     fun burst()
     fun stop()
+
+    /**
+     * HA has stopped hearing the beacon: switch Bluetooth off and on, which
+     * clears a wedged MT6580 advertiser. Advertising restarts by itself once
+     * the adapter is back on.
+     */
+    fun recover()
 }
 
 object NoOpBleBeacon : BleBeaconController {
@@ -35,6 +43,7 @@ object NoOpBleBeacon : BleBeaconController {
     override fun setAwake(awake: Boolean, docked: Boolean) = Unit
     override fun burst() = Unit
     override fun stop() = Unit
+    override fun recover() = Unit
 }
 
 /**
@@ -55,6 +64,7 @@ class BleBeacon(
     private val context: Context,
     @Suppress("UNUSED_PARAMETER")
     private val scope: CoroutineScope = CoroutineScope(Dispatchers.Default + SupervisorJob()),
+    private val now: () -> Long = { SystemClock.elapsedRealtime() },
 ) : BleBeaconController {
 
     private val lock = Any()
@@ -62,6 +72,12 @@ class BleBeacon(
     private var activeCallback: AdvertiseCallback? = null
     private var activePayloadKey: String? = null
     private var receiverRegistered = false
+    /** Start failures in a row, and when the next try is allowed. */
+    private var failures = 0
+    private var retryAtMs = 0L
+    /** [recover] turned the adapter off and wants it back on. */
+    private var restartPending = false
+    private var restartAtMs = 0L
 
     private val btReceiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context, intent: Intent) {
@@ -71,10 +87,19 @@ class BleBeacon(
                 if (state == BluetoothAdapter.STATE_ON) {
                     activeCallback = null
                     activePayloadKey = null
+                    failures = 0
+                    retryAtMs = 0L
                     ensureAdvertisingLocked()
                 } else if (state == BluetoothAdapter.STATE_OFF || state == BluetoothAdapter.STATE_TURNING_OFF) {
                     activeCallback = null
                     activePayloadKey = null
+                    if (state == BluetoothAdapter.STATE_OFF && restartPending) {
+                        restartPending = false
+                        runCatching {
+                            @Suppress("DEPRECATION")
+                            adapter()?.enable()
+                        }.onFailure { Log.w(TAG, "Failed to re-enable Bluetooth", it) }
+                    }
                 }
             }
         }
@@ -126,6 +151,28 @@ class BleBeacon(
         }
     }
 
+    override fun recover() {
+        synchronized(lock) {
+            if (!options.isConfigured || restartPending) return
+            val bt = adapter() ?: return
+            Log.w(TAG, "HA can't hear the beacon: restarting Bluetooth")
+            stopAdvertisingLocked()
+            failures = 0
+            retryAtMs = 0L
+            if (bt.isEnabled) {
+                restartPending = true
+                restartAtMs = now()
+                val accepted = runCatching {
+                    @Suppress("DEPRECATION")
+                    bt.disable()
+                }.onFailure { Log.w(TAG, "Failed to disable Bluetooth", it) }.getOrDefault(false)
+                if (!accepted) restartPending = false
+            } else {
+                ensureAdvertisingLocked()
+            }
+        }
+    }
+
     private fun adapter(): BluetoothAdapter? = runCatching {
         val mgr = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
         mgr?.adapter ?: @Suppress("DEPRECATION") BluetoothAdapter.getDefaultAdapter()
@@ -140,6 +187,13 @@ class BleBeacon(
         if (activePayloadKey == payloadKey && activeCallback != null) {
             return
         }
+        // After a failed start, wait before trying again: every power event
+        // lands here, and hammering a wedged controller doesn't help it.
+        if (restartPending && now() - restartAtMs > RESTART_TIMEOUT_MS) {
+            // The adapter never reported OFF: stop waiting, the enable below retries.
+            restartPending = false
+        }
+        if (now() < retryAtMs || restartPending) return
         val bt = adapter() ?: return
         if (!bt.isEnabled) {
             runCatching {
@@ -174,6 +228,7 @@ class BleBeacon(
         val cb = object : AdvertiseCallback() {
             override fun onStartSuccess(settingsInEffect: AdvertiseSettings?) {
                 Log.i(TAG, "BLE iBeacon active (BALANCED/HIGH, major=${options.major}, minor=${options.minor})")
+                synchronized(lock) { if (activeCallback === this) failures = 0 }
             }
 
             override fun onStartFailure(errorCode: Int) {
@@ -182,16 +237,30 @@ class BleBeacon(
                     if (activeCallback === this) {
                         activeCallback = null
                         activePayloadKey = null
+                        backOffLocked()
                     }
                 }
             }
         }
 
+        // Set before the call: a failure reported straight back must find it.
+        activeCallback = cb
+        activePayloadKey = payloadKey
         runCatching {
             advertiser.startAdvertising(settings, data, cb)
-            activeCallback = cb
-            activePayloadKey = payloadKey
-        }.onFailure { Log.w(TAG, "startAdvertising threw", it) }
+        }.onFailure {
+            Log.w(TAG, "startAdvertising threw", it)
+            if (activeCallback === cb) {
+                activeCallback = null
+                activePayloadKey = null
+                backOffLocked()
+            }
+        }
+    }
+
+    private fun backOffLocked() {
+        failures++
+        retryAtMs = now() + retryDelayMs(failures)
     }
 
     private fun stopAdvertisingLocked() {
@@ -220,6 +289,12 @@ class BleBeacon(
     companion object {
         private const val TAG = "BleBeacon"
         const val APPLE_COMPANY_ID = 0x004C
+
+        private const val RESTART_TIMEOUT_MS = 60_000L
+
+        /** 30 s after the first failed start, doubling, at most 10 min. */
+        fun retryDelayMs(failures: Int): Long =
+            (30_000L shl (failures - 1).coerceIn(0, 5)).coerceAtMost(600_000L)
 
         /**
          * Standard 23-byte Apple iBeacon manufacturer payload:

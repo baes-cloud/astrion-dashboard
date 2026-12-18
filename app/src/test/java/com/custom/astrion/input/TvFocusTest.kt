@@ -7,6 +7,7 @@ import com.custom.astrion.ha.EntityState
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
@@ -112,5 +113,66 @@ class TvFocusTest {
             data = mapOf("command" to "input keyevent KEYCODE_WAKEUP; cmd hdmi_control onetouchplay"),
         )
         assertNull(TvFocus.resolveAppActivity(nonApp))
+    }
+
+    private fun withScripts(vararg scripts: String) =
+        TvFocus.setOptions(routing.copy(targetScripts = scripts.toList()))
+
+    @Test
+    fun targetScriptsGetTheActiveTvAsVariables() {
+        withScripts("script.tv_open_app")
+        val data = mapOf("variables" to mapOf("package" to "au.net.abc.iview", "picker" to "ProfileSwitchActivity"))
+
+        val bed = TvFocus.scriptTargetData("script.turn_on", "script.tv_open_app", data) { state("bedroom") }!!
+        @Suppress("UNCHECKED_CAST")
+        val vars = bed["variables"] as Map<String, Any?>
+        assertEquals("bedroom", vars["tv"])
+        assertEquals("remote.master_bedroom_tv", vars["tv_remote"])
+        assertEquals("media_player.master_bedroom_tv_3", vars["tv_media"])
+        // No adb on this bedroom profile: left out so the script's default applies.
+        assertTrue("tv_adb" !in vars)
+        assertEquals("au.net.abc.iview", vars["package"])
+
+        val clubVars = TvFocus.scriptTargetData("script.turn_on", "script.tv_open_app", data) { state("club") }!!
+        @Suppress("UNCHECKED_CAST")
+        assertEquals("media_player.club_android_tv_10_0_0_248_club_tv", (clubVars["variables"] as Map<String, Any?>)["tv_adb"])
+    }
+
+    @Test
+    fun configVariablesWinOverTheRoom() {
+        withScripts("script.tv_open_app")
+        val data = mapOf("variables" to mapOf("tv" to "club", "package" to "x"))
+        val out = TvFocus.scriptTargetData("script.turn_on", "script.tv_open_app", data) { state("bedroom") }!!
+        @Suppress("UNCHECKED_CAST")
+        assertEquals("club", (out["variables"] as Map<String, Any?>)["tv"])
+    }
+
+    @Test
+    fun directScriptCallsTakeTopLevelVariables() {
+        withScripts("script.tv_bbc_news")
+        val out = TvFocus.scriptTargetData("script.tv_bbc_news", null, emptyMap()) { state("bedroom") }!!
+        assertEquals("bedroom", out["tv"])
+    }
+
+    @Test
+    fun otherCallsAndUnlistedScriptsAreLeftAlone() {
+        assertNull(TvFocus.scriptTargetData("script.turn_on", "script.tv_open_app", emptyMap()) { state("bedroom") })
+        withScripts("script.tv_open_app")
+        assertNull(TvFocus.scriptTargetData("script.turn_on", "script.long_lights", emptyMap()) { state("bedroom") })
+        assertNull(TvFocus.scriptTargetData("light.toggle", "script.tv_open_app", emptyMap()) { state("bedroom") })
+        // Routing off (no room entity): nothing added.
+        TvFocus.setOptions(routing.copy(roomEntity = null, targetScripts = listOf("script.tv_open_app")))
+        assertNull(TvFocus.scriptTargetData("script.turn_on", "script.tv_open_app", emptyMap()) { state("bedroom") })
+    }
+
+    @Test
+    fun buttonTilesCallingTargetScriptsAreRewrittenInBothRooms() {
+        withScripts("script.tv_open_app")
+        val data = mapOf("variables" to mapOf("package" to "com.plexapp.android"))
+        val call = TvFocus.rewriteButtonCall("script.turn_on", "script.tv_open_app", data, "Plex") { state("club") }
+        assertEquals("script.tv_open_app", call?.entityId)
+        val vars = call!!.data["variables"] as kotlinx.serialization.json.JsonObject
+        assertEquals("club", (vars["tv"] as kotlinx.serialization.json.JsonPrimitive).content)
+        assertEquals("com.plexapp.android", (vars["package"] as kotlinx.serialization.json.JsonPrimitive).content)
     }
 }

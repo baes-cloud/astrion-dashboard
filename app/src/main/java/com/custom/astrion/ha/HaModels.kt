@@ -115,14 +115,10 @@ data class ServiceCall(
             vararg data: Pair<String, Any?>,
         ): ServiceCall {
             val mapped: Map<String, JsonElement> = data.mapNotNull { (k, v) ->
-                val el: JsonElement? = when (v) {
-                    null -> null
-                    is JsonElement -> v
-                    is Boolean -> kotlinx.serialization.json.JsonPrimitive(v)
-                    is Number -> kotlinx.serialization.json.JsonPrimitive(v)
-                    is String -> kotlinx.serialization.json.JsonPrimitive(v)
-                    else -> kotlinx.serialization.json.JsonPrimitive(v.toString())
-                }
+                // Nested maps and lists stay JSON objects and arrays: a tile's
+                // `"variables": {...}` for script.turn_on used to arrive as a
+                // string, which HA rejects (TV page iview/Plex tiles).
+                val el: JsonElement? = if (v == null) null else com.custom.astrion.config.JsonPlain.toJson(v)
                 el?.let { k to it }
             }.toMap()
             return ServiceCall(domain, service, entityId, mapped)
