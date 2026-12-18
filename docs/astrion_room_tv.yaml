@@ -213,6 +213,7 @@ script:
       - variables:
           adb: media_player.android_tv_10_0_6_105
           adb_ok: "{{ states(adb) not in ['unavailable', 'unknown'] }}"
+          samsung_on: "{{ is_state('media_player.samsung_serif_tv_43_qa43ls01tawxxy', 'on') }}"
           gtv_on: "{{ states('media_player.master_bedroom_tv_3') in ['on', 'playing', 'paused', 'idle'] }}"
           any_on: >-
             {{ is_state('media_player.samsung_serif_tv_43_qa43ls01tawxxy', 'on')
@@ -222,38 +223,63 @@ script:
           - condition: template
             value_template: "{{ any_on }}"
         then:
-          - if:
-              - condition: template
-                value_template: "{{ adb_ok }}"
-            then:
-              - action: androidtv.adb_command
-                target:
-                  entity_id: "{{ adb }}"
-                data:
-                  command: input keyevent KEYCODE_SLEEP
-                continue_on_error: true
-            else:
+          # Both at once (2026-12-18): unlike the Club, this Chromecast going to
+          # sleep does NOT take the Samsung with it; the set drops to Samsung TV
+          # Plus instead. The Samsung's off is KEY_POWER, a toggle, so it is sent
+          # exactly once and only when HA says the set is on.
+          - parallel:
               - if:
                   - condition: template
-                    value_template: "{{ gtv_on }}"
+                    value_template: "{{ samsung_on }}"
                 then:
                   - action: media_player.turn_off
                     target:
-                      entity_id: media_player.master_bedroom_tv_3
+                      entity_id: media_player.samsung_serif_tv_43_qa43ls01tawxxy
                     continue_on_error: true
-          - wait_template: "{{ not is_state('media_player.samsung_serif_tv_43_qa43ls01tawxxy', 'on') }}"
-            timeout:
-              seconds: 10
-            continue_on_timeout: true
+              - if:
+                  - condition: template
+                    value_template: "{{ adb_ok }}"
+                then:
+                  - action: androidtv.adb_command
+                    target:
+                      entity_id: "{{ adb }}"
+                    data:
+                      command: input keyevent KEYCODE_SLEEP
+                    continue_on_error: true
+                else:
+                  - if:
+                      - condition: template
+                        value_template: "{{ gtv_on }}"
+                    then:
+                      - action: media_player.turn_off
+                        target:
+                          entity_id: media_player.master_bedroom_tv_3
+                        continue_on_error: true
           - if:
-              - condition: state
-                entity_id: media_player.samsung_serif_tv_43_qa43ls01tawxxy
-                state: "on"
+              - condition: template
+                value_template: "{{ samsung_on }}"
             then:
-              - action: media_player.turn_off
-                target:
-                  entity_id: media_player.samsung_serif_tv_43_qa43ls01tawxxy
-                continue_on_error: true
+              # Swallow repeat presses until HA has seen the set go off: a second
+              # KEY_POWER would turn it back on.
+              - wait_template: "{{ not is_state('media_player.samsung_serif_tv_43_qa43ls01tawxxy', 'on') }}"
+                timeout:
+                  seconds: 12
+                continue_on_timeout: true
+            else:
+              # HA can be ~15 s late noticing the set came on. If it turns up now,
+              # it was on all along.
+              - wait_template: "{{ is_state('media_player.samsung_serif_tv_43_qa43ls01tawxxy', 'on') }}"
+                timeout:
+                  seconds: 12
+                continue_on_timeout: true
+              - if:
+                  - condition: template
+                    value_template: "{{ wait.completed }}"
+                then:
+                  - action: media_player.turn_off
+                    target:
+                      entity_id: media_player.samsung_serif_tv_43_qa43ls01tawxxy
+                    continue_on_error: true
         else:
           - if:
               - condition: template
