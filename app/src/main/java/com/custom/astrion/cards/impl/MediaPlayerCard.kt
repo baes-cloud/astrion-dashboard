@@ -268,12 +268,19 @@ class MediaPlayerCard : CardRenderer {
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     activeTv?.let { profile ->
-                        TvTargetPill(
-                            label = profile.label,
-                            isBedroom = profile.id == "bedroom",
-                            isPinned = tvOverride != null,
-                            onClick = { TvFocus.cycleOverride(profile.id) },
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth().height(TV_TARGET_H),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            TvTargetHeader(profile.label, tvOverride != null, Modifier.width(98.dp))
+                            TvTargetSwitch(
+                                clubLabel = tvOpts.club?.label ?: "Club TV",
+                                bedroomLabel = tvOpts.bedroom?.label ?: "Bedroom TV",
+                                selected = tvOverride,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         SessionArt(art, session, config.string("placeholder"))
@@ -343,7 +350,9 @@ class MediaPlayerCard : CardRenderer {
                                 )
                             }
                         },
-                        modifier = Modifier.align(Alignment.TopEnd).padding(6.dp),
+                        // Below the room switch when there is one, beside the title either way.
+                        modifier = Modifier.align(Alignment.TopEnd)
+                            .padding(top = if (activeTv != null) 6.dp + TV_TARGET_H + 10.dp else 6.dp, end = 6.dp),
                         face = Modifier
                             .clip(CircleShape)
                             .background(if (tvIsOn) AstrionTheme.accentContainer else AstrionTheme.controlBg),
@@ -362,39 +371,65 @@ class MediaPlayerCard : CardRenderer {
         }
     }
 
-    /** Compact target indicator (`CLUB TV · AUTO` / `BEDROOM TV · AUTO`); tap to pin or return to Auto. */
+    /** Which TV the remote drives right now, and whether it follows the room or is pinned. */
     @Composable
-    private fun TvTargetPill(
-        label: String,
-        isBedroom: Boolean,
-        isPinned: Boolean,
-        onClick: () -> Unit,
-    ) {
-        val bg = when {
-            isBedroom -> AstrionTheme.accentStrong.copy(alpha = 0.28f)
-            isPinned -> AstrionTheme.colors.void.copy(alpha = 0.55f)
-            else -> AstrionTheme.colors.void.copy(alpha = 0.32f)
-        }
-        val borderColor = if (isBedroom || isPinned) AstrionTheme.accent.copy(alpha = 0.55f) else Color.Transparent
-        val suffix = if (isPinned) " · PINNED" else " · AUTO"
-        Row(
-            modifier = Modifier
-                .clip(RoundedCornerShape(100.dp))
-                .background(bg)
-                .border(1.dp, borderColor, RoundedCornerShape(100.dp))
-                .tap(onClick = onClick)
-                .padding(horizontal = 10.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
+    private fun TvTargetHeader(label: String, isPinned: Boolean, modifier: Modifier) {
+        Column(modifier) {
             Text(
-                text = label.uppercase() + suffix,
-                color = if (isBedroom) AstrionTheme.accent else AstrionTheme.textSecondary,
+                text = label,
+                color = AstrionTheme.textPrimary,
+                fontFamily = AstrionTheme.headingFont,
+                fontSize = AstrionTheme.size.body,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = tightTextStyle(19.sp),
+            )
+            Text(
+                text = if (isPinned) "Pinned" else "Follows room",
+                color = if (isPinned) AstrionTheme.blush else AstrionTheme.textSecondary,
                 fontSize = AstrionTheme.size.label,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = 0.8.sp,
+                fontWeight = FontWeight.Medium,
                 maxLines = 1,
             )
+        }
+    }
+
+    /** Auto / Club / Bedroom: each choice is one tap from any room. [selected] is null on Auto. */
+    @Composable
+    private fun TvTargetSwitch(clubLabel: String, bedroomLabel: String, selected: String?, modifier: Modifier) {
+        Row(
+            modifier
+                .fillMaxHeight()
+                .clip(RoundedCornerShape(14.dp))
+                .background(AstrionTheme.colors.surfacePrimary.copy(alpha = 0.78f))
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            listOf(
+                null to "Auto",
+                "club" to clubLabel.removeSuffix(" TV"),
+                "bedroom" to bedroomLabel.removeSuffix(" TV"),
+            ).forEach { (id, text) ->
+                val on = id == selected
+                Box(
+                    Modifier
+                        .weight(if (id == "bedroom") 1.35f else 1f)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(if (on) AstrionTheme.accentStrong else Color.Transparent)
+                        .tap { TvFocus.select(id) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text,
+                        color = if (on) AstrionTheme.colors.onPrimary else AstrionTheme.textOnControl,
+                        fontSize = AstrionTheme.size.label,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
+                }
+            }
         }
     }
 
@@ -1201,6 +1236,7 @@ private data class TvSession(
 
 private const val PLAYER_OFF_STATES = "off standby unavailable unknown"
 
+private val TV_TARGET_H = 46.dp
 private val POSTER_W = 86.dp
 private val SQUARE_ART = 88.dp
 private val WIDE_ART_W = 126.dp
