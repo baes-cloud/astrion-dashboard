@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## v1.7.6 (2026-12-19)
+
+- **Room switch on the TV card:** the small `CLUB TV · AUTO` label is now the TV's name with an Auto / Club / Bedroom switch beside it; power moved down next to the title. Every choice is one tap, so the bedroom TV can be pinned from the bedroom (the old label could only step to the club from there). Docking still goes back to Auto.
+- **Example device configs:** `ble_beacon.watch_entity` is gone from `device-141.json` and `device-227.json`. On the HA100's Android 8.1 the Bluetooth restart it triggers asks for permission on screen.
+
 ## v1.7.5 (2026-12-18)
 
 - **Tiles with nested data work again:** `ServiceCall.of` turned a nested `"variables": {...}` into a string, so button tiles that run `script.turn_on` with variables (the TV page's iview and Plex tiles) were rejected by Home Assistant. Maps and lists now stay JSON.

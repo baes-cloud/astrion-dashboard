@@ -7,7 +7,7 @@ Written from scratch in Kotlin and Jetpack Compose to replace the stock `HaRemot
 No cloud, no WebView, no vendor lock-in.
 
 [![CI](https://github.com/baes-cloud/astrion-dashboard/actions/workflows/ci.yml/badge.svg)](https://github.com/baes-cloud/astrion-dashboard/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-v1.7.5-8CBDB5)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v1.7.6-8CBDB5)](CHANGELOG.md)
 ![Android 8.1](https://img.shields.io/badge/Android-8.1%20(API%2027)-3DDC84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?logo=kotlin&logoColor=white)
 ![Home Assistant](https://img.shields.io/badge/Home%20Assistant-WebSocket%20API-18BCF2?logo=homeassistant&logoColor=white)
@@ -116,7 +116,7 @@ Carry a remote into the bedroom and every TV control follows you there; carry it
 
 - **Built-in BLE iBeacon:** each remote broadcasts a steady 4 Hz Apple iBeacon (`ble_beacon` in `device.json`, ~18 MB RAM) picked up by ESP32 BLE proxies and Home Assistant's Bermuda integration (optionally fused with mmWave occupancy to block wall-bleed). If Home Assistant stops hearing it, the remote can restart its own Bluetooth (`ble_beacon.watch_entity`).
 - **Automatic TV routing (`tv_routing`):** watches the remote's HA room sensor even while the screen is off so the first press is instant — dynamically routing the D-pad, volume/mute, colour app shortcuts (Plex, Jellyfin, ABC iview), combined TV + Google TV power toggle, TV card and Plex browser to the right room.
-- **Tap-to-override pill:** the TV card shows `CLUB TV · AUTO` / `BEDROOM TV · AUTO`; tap to pin either TV manually, and docking resets it back to `AUTO`.
+- **Room switch:** the top of the TV card names the TV and has an Auto / Club / Bedroom switch. Auto follows the room, Club and Bedroom pin the remote to that TV from anywhere, and docking goes back to Auto.
 
 ### 🙋 A guide for guests (hold ☰)
 
