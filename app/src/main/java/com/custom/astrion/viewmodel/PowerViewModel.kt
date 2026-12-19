@@ -14,10 +14,12 @@ import com.custom.astrion.config.AppConfigRepository
 import com.custom.astrion.ha.ConnectionState
 import com.custom.astrion.ha.HaClient
 import com.custom.astrion.input.TvFocus
+import com.custom.astrion.power.AwayRadio
 import com.custom.astrion.power.Battery
 import com.custom.astrion.power.BeaconWatchdog
 import com.custom.astrion.power.BleBeaconController
 import com.custom.astrion.power.MotionWakeController
+import com.custom.astrion.power.NoOpAwayRadio
 import com.custom.astrion.power.NoOpBleBeacon
 import com.custom.astrion.power.PowerEffect
 import com.custom.astrion.power.PowerInput
@@ -34,6 +36,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class PowerUiState(
     val batteryPct: Int? = null,
@@ -78,6 +81,7 @@ sealed interface PowerEvent {
  * filter here; keep-on and backlight through [uiState] for MainActivity),
  * and carries out its effects. All the deciding is in the machine.
  */
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class PowerViewModel(
     private val context: Context,
     private val client: HaClient,
@@ -85,6 +89,7 @@ class PowerViewModel(
     private val configRepo: AppConfigRepository,
     private val clock: () -> Long = { SystemClock.elapsedRealtime() },
     private val bleBeacon: BleBeaconController = NoOpBleBeacon,
+    private val awayRadio: AwayRadio = NoOpAwayRadio,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(PowerUiState())
@@ -102,6 +107,10 @@ class PowerViewModel(
     /** What has been applied to motion-wake and HA; null re-applies everything. */
     private var applied: PowerOutputs? = null
     private var tickJob: Job? = null
+    /** Going into away sleep, or a check-in during it. */
+    private var awayJob: Job? = null
+    /** The away-sleep deadline the wake-up alarm is set for. */
+    private var awayAlarmMs: Long? = null
     private var beaconWatchdog: BeaconWatchdog? = null
     private var beaconWatchdogKey: Pair<Int, Int>? = null
 
@@ -139,6 +148,17 @@ class PowerViewModel(
                 // debug.* property that would trigger it.
                 if (conn == ConnectionState.CONNECTED) postBatteryTelemetry()
             }
+        }
+
+        viewModelScope.launch {
+            configRepo.configFlow
+                .map { it.config.features.power.awayEntity }
+                .distinctUntilChanged()
+                .flatMapLatest { id ->
+                    if (id == null) flowOf(false) else client.entities.map { it[id]?.state == "on" }
+                }
+                .distinctUntilChanged()
+                .collect { dispatch(PowerInput.HouseEmpty(it, clock())) }
         }
 
         viewModelScope.launch {
@@ -236,11 +256,73 @@ class PowerViewModel(
         if (prev != null && prev.narrowed != out.narrowed) {
             client.setEntityFilter(if (out.narrowed) screenOffEntities() else null)
         }
+        if (prev?.awaySleep != out.awaySleep) if (out.awaySleep) enterAwaySleep() else leaveAwaySleep()
         applied = out
+    }
+
+    /**
+     * Tells HA first (`away_sleep` on the battery sensor, so a silent remote
+     * isn't reported as a fault), then turns Wi-Fi off.
+     */
+    private fun enterAwaySleep() {
+        awayRadio.holdCpu(AWAY_ENTER_HOLD_MS)
+        awayJob?.cancel()
+        awayJob = viewModelScope.launch {
+            withTimeoutOrNull(AWAY_REPORT_MS) { postBatteryTelemetry()?.join() }
+            wifiOffUntilCheckIn()
+        }
+    }
+
+    /** Also runs once at app start, in case it last stopped with Wi-Fi off. */
+    private fun leaveAwaySleep() {
+        awayJob?.cancel()
+        awayJob = null
+        awayRadio.cancelWake()
+        awayRadio.setWifi(true)
+        awayRadio.releaseCpu()
+        // Changed its mind before Wi-Fi went: no reconnect will report for it.
+        if (client.connection.value == ConnectionState.CONNECTED) postBatteryTelemetry()
+    }
+
+    private fun wifiOffUntilCheckIn() = synchronized(lock) {
+        // The screen or dock may have won the race while this waited.
+        if (machine.awaySleep) {
+            awayRadio.scheduleWake(currentConfig().features.power.awayCheckInMinutes * 60_000L, ::checkIn)
+            awayRadio.setWifi(false)
+        } else {
+            awayRadio.releaseCpu()
+        }
+    }
+
+    /**
+     * Wi-Fi on long enough to report the battery and hear whether the house
+     * is still empty. If it isn't, the fresh state ends away sleep by itself.
+     */
+    private fun checkIn() {
+        if (!synchronized(lock) { machine.awaySleep }) return awayRadio.releaseCpu()
+        awayRadio.setWifi(true)
+        awayJob?.cancel()
+        awayJob = viewModelScope.launch {
+            val up = withTimeoutOrNull(AWAY_CONNECT_MS) { client.connection.first { it == ConnectionState.CONNECTED } }
+            if (up != null) {
+                delay(AWAY_SETTLE_MS)
+                withTimeoutOrNull(AWAY_REPORT_MS) { postBatteryTelemetry()?.join() }
+            }
+            wifiOffUntilCheckIn()
+        }
     }
 
     /** One timer, for whenever the machine next changes by itself. */
     private fun scheduleTick(s: PowerState, cfg: PowerSettings, now: Long) {
+        val away = PowerMachine.awayDeadline(s, cfg)
+        if (away != awayAlarmMs) {
+            awayAlarmMs = away
+            if (away != null) {
+                awayRadio.scheduleWake((away - now).coerceAtLeast(0L)) { dispatch(PowerInput.Tick(maxOf(clock(), away))) }
+            } else if (!s.awaySleep) {
+                awayRadio.cancelWake()
+            }
+        }
         tickJob?.cancel()
         val due = PowerMachine.nextDeadline(s, cfg, now) ?: return
         tickJob = viewModelScope.launch {
@@ -249,13 +331,13 @@ class PowerViewModel(
         }
     }
 
-    private fun postBatteryTelemetry() {
+    private fun postBatteryTelemetry(): Job? {
         val power = currentConfig().features.power
         val entity = power.reportEntity
         val s = synchronized(lock) { machine }
         val pct = s.pct
-        if (entity.isNullOrBlank() || pct == null) return
-        viewModelScope.launch(Dispatchers.IO) {
+        if (entity.isNullOrBlank() || pct == null) return null
+        return viewModelScope.launch(Dispatchers.IO) {
             val attrs = mutableMapOf<String, Any?>(
                 "unit_of_measurement" to "%",
                 "device_class" to "battery",
@@ -264,11 +346,12 @@ class PowerViewModel(
                 "charging" to s.charging,
                 "status" to Battery.statusName(s.status),
                 "docked" to s.docked,
+                "away_sleep" to s.awaySleep,
                 "dock_fault" to s.dockFault,
                 "storage_ro" to com.custom.astrion.power.StorageHealth.isDataReadOnly.value,
             )
             power.reportName?.let { attrs["friendly_name"] = it }
-            client.postState(entity, pct.toString(), attrs)
+            client.postState(entity, pct.toString(), attrs).join()
         }
     }
 
@@ -281,6 +364,7 @@ class PowerViewModel(
             spec.unlessEntity?.let { ids += it }
         }
         ids += config.features.power.screenOffEntities
+        config.features.power.awayEntity?.let { ids += it }
         config.features.tvRouting.roomEntity?.let { ids += it }
         DoorbellSpec.parse(config.options["doorbell"])?.let { ids += it.entities }
         return ids
@@ -308,12 +392,19 @@ class PowerViewModel(
 
     private companion object {
         const val BEACON_CHECK_MS = 30_000L
+        const val AWAY_ENTER_HOLD_MS = 20_000L
+        /** Longest wait for the last battery report to land before Wi-Fi goes. */
+        const val AWAY_REPORT_MS = 12_000L
+        const val AWAY_CONNECT_MS = 45_000L
+        /** After connecting: HA's snapshot in, the battery report out. */
+        const val AWAY_SETTLE_MS = 8_000L
     }
 
     override fun onCleared() {
         runCatching { context.contentResolver.unregisterContentObserver(timeoutObserver) }
         motionWake.stop()
         bleBeacon.stop()
+        awayRadio.cancelWake()
         super.onCleared()
     }
 

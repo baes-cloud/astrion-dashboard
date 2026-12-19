@@ -7,7 +7,7 @@ Written from scratch in Kotlin and Jetpack Compose to replace the stock `HaRemot
 No cloud, no WebView, no vendor lock-in.
 
 [![CI](https://github.com/baes-cloud/astrion-dashboard/actions/workflows/ci.yml/badge.svg)](https://github.com/baes-cloud/astrion-dashboard/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-v1.7.6-8CBDB5)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v1.7.7-8CBDB5)](CHANGELOG.md)
 ![Android 8.1](https://img.shields.io/badge/Android-8.1%20(API%2027)-3DDC84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?logo=kotlin&logoColor=white)
 ![Home Assistant](https://img.shields.io/badge/Home%20Assistant-WebSocket%20API-18BCF2?logo=homeassistant&logoColor=white)

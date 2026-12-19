@@ -2,7 +2,10 @@
  "power": {
   "report_entity": "sensor.club_remote_141_battery",
   "report_name": "Club remote 141",
-  "screen_timeout_seconds": 300
+  "screen_timeout_seconds": 300,
+  "away_entity": "binary_sensor.house_empty",
+  "away_after_minutes": 30,
+  "away_check_in_minutes": 60
  },
  "ble_beacon": {
   "enabled": true,

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## v1.7.7 (2026-12-20)
+
+- **Away sleep:** off the dock, dark for 30 minutes and with Home Assistant saying the house is empty (`power.away_entity`), the remote turns its own Wi-Fi off. Measured on one remote overnight: about 3 % an hour with Wi-Fi on, under 0.5 % with it off. A button or the dock brings it straight back; it also checks in every hour to report its battery and hear whether anyone is home. Off unless `away_entity` is set.
+- **`device/wifips.sh` does the switching** (reinstall it: an app that does so itself gets a permission box on this Android 8.1). It also brings Wi-Fi back at boot, and whenever the screen is lit or the remote is charging without it.
+
 ## v1.7.6 (2026-12-19)
 
 - **Room switch on the TV card:** the small `CLUB TV · AUTO` label is now the TV's name with an Auto / Club / Bedroom switch beside it; power moved down next to the title. Every choice is one tap, so the bedroom TV can be pinned from the bedroom (the old label could only step to the club from there). Docking still goes back to Auto.
