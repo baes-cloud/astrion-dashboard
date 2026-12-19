@@ -124,6 +124,26 @@ a first install it only applies once the storage permission has been granted.
 The file sits on shared storage, so give the remote a token for its own,
 non-admin Home Assistant user.
 
+### Away sleep
+
+```json
+{ "power": { "away_entity": "binary_sensor.house_empty", "away_after_minutes": 30, "away_check_in_minutes": 60 } }
+```
+
+| Key | Default | |
+|---|---|---|
+| `away_entity` | – | An HA binary sensor that is `on` while the house looks empty. Unset: no away sleep. |
+| `away_after_minutes` | 30 | Screen off this long, off the dock, before Wi-Fi goes off. |
+| `away_check_in_minutes` | 60 | How often Wi-Fi comes back for up to a minute, to report the battery and re-read `away_entity`. |
+
+Wi-Fi is nearly all of the idle cost: every packet wakes the CPU. With it off
+the remote can't hear HA, so alarms, alerts and the doorbell don't reach it
+until it wakes: only point this at a sensor that means nobody is there. The
+screen coming on, the dock's contacts or the sensor going `off` at a check-in
+ends it. While it lasts the battery sensor carries `away_sleep: true`, so a
+monitor can tell it from a fault. `device/wifips.sh` does the
+actual switching, so it must be installed; without it Wi-Fi just stays on.
+
 ### Battery in Home Assistant
 
 With `report_entity` set, the remote posts its battery to HA (`POST

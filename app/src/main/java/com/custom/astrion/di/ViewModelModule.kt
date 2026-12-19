@@ -22,6 +22,7 @@ val viewModelModule = module {
             motionWake = get(),
             configRepo = get(),
             bleBeacon = get(),
+            awayRadio = get(),
         )
     }
     viewModel {

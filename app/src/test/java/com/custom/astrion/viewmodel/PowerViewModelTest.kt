@@ -9,6 +9,7 @@ import com.custom.astrion.config.AppConfig
 import com.custom.astrion.config.AppConfigRepository
 import com.custom.astrion.config.DashboardLoader
 import com.custom.astrion.ha.ConnectionState
+import com.custom.astrion.ha.EntityState
 import com.custom.astrion.ha.HaClient
 import com.custom.astrion.power.MotionWakeController
 import com.custom.astrion.test.MainDispatcherRule
@@ -43,6 +44,7 @@ class PowerViewModelTest {
     private val motionWake = mockk<MotionWakeController>(relaxed = true)
     private val configRepo = mockk<AppConfigRepository>(relaxed = true)
 
+    private val entitiesFlow = MutableStateFlow<Map<String, EntityState>>(emptyMap())
     private val connectionFlow = MutableStateFlow(ConnectionState.DISCONNECTED)
     private lateinit var configFlow: MutableStateFlow<DashboardLoader.Result>
 
@@ -78,6 +80,7 @@ class PowerViewModelTest {
         every { client.connection } returns connectionFlow
         every { client.snapshot() } returns emptyMap()
         every { client.current } returns emptyMap()
+        every { client.entities } returns entitiesFlow
 
         viewModel = PowerViewModel(context, client, motionWake, configRepo, clock = ::now)
     }
@@ -425,5 +428,62 @@ class PowerViewModelTest {
     @Test
     fun watchesTheSystemScreenTimeout() {
         verify { context.contentResolver.registerContentObserver(any(), false, any()) }
+    }
+
+    private class FakeRadio : com.custom.astrion.power.AwayRadio {
+        val log = mutableListOf<String>()
+        var checkIn: (() -> Unit)? = null
+        override fun setWifi(on: Boolean) { log += if (on) "on" else "off" }
+        override fun scheduleWake(delayMs: Long, onWake: () -> Unit) { log += "alarm ${delayMs / 60_000}"; checkIn = onWake }
+        override fun cancelWake() { checkIn = null }
+        override fun holdCpu(ms: Long) = Unit
+        override fun releaseCpu() = Unit
+    }
+
+    @Test
+    fun awaySleep_turnsWifiOff_checksIn_andComesBack() = runVmTest {
+        val away = mapOf("away_entity" to "binary_sensor.house_empty", "away_after_minutes" to 30, "home_after_seconds" to 5)
+        configFlow.value = DashboardLoader.Result(baseConfig.copy(options = baseConfig.options + ("power" to away)), null)
+        fun house(empty: Boolean) {
+            entitiesFlow.value = mapOf(
+                "binary_sensor.house_empty" to EntityState("binary_sensor.house_empty", if (empty) "on" else "off", kotlinx.serialization.json.JsonObject(emptyMap())),
+            )
+        }
+        val radio = FakeRadio()
+        connectionFlow.value = ConnectionState.CONNECTED
+        val vm = PowerViewModel(context, client, motionWake, configRepo, clock = ::now, awayRadio = radio)
+        try {
+            assertEquals("Wi-Fi is put back on at start", listOf("on"), radio.log)
+            vm.onIntent(PowerIntent.ScreenPowerChanged(false))
+            house(true)
+            advanceTimeBy(29 * 60_000L)
+            assertEquals("a real alarm for the start too", listOf("on", "alarm 30"), radio.log)
+            advanceTimeBy(60_000L + 12_100L)
+            assertEquals(listOf("on", "alarm 30", "alarm 60", "off"), radio.log)
+
+            // Still empty at the check-in: on, long enough to report, off again.
+            connectionFlow.value = ConnectionState.ERROR
+            radio.checkIn!!()
+            advanceTimeBy(5_000L)
+            connectionFlow.value = ConnectionState.CONNECTED
+            advanceTimeBy(20_200L)
+            assertEquals(listOf("on", "alarm 30", "alarm 60", "off", "on", "alarm 60", "off"), radio.log)
+
+            // HA can't be reached at the check-in: gives up and sleeps again.
+            connectionFlow.value = ConnectionState.ERROR
+            radio.checkIn!!()
+            advanceTimeBy(45_100L)
+            assertEquals(listOf("on", "alarm 60", "off"), radio.log.takeLast(3))
+
+            // Someone's home at the next one: stays on.
+            radio.checkIn!!()
+            connectionFlow.value = ConnectionState.CONNECTED
+            house(false)
+            advanceTimeBy(120_000L)
+            assertEquals("on", radio.log.last())
+            assertEquals(null, radio.checkIn)
+        } finally {
+            vm.viewModelScope.cancel()
+        }
     }
 }

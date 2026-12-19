@@ -143,6 +143,16 @@ class PowerOptions(raw: Map<String, Any?>) {
     val reportEntity = raw.str("report_entity")
     val reportName = raw.str("report_name")
     val screenOffEntities = raw.strings("screen_off_entities")
+    /**
+     * Away sleep: an HA binary sensor that is `on` while the house looks
+     * empty. Off the dock with the screen dark for [awayAfterMinutes] and the
+     * sensor on, the remote turns its own Wi-Fi off (an idle hour costs about
+     * 3% with it on, under 0.5% with it off). Unset: never.
+     */
+    val awayEntity = raw.str("away_entity")?.takeIf { it.isNotBlank() }
+    val awayAfterMinutes = (raw.int("away_after_minutes") ?: 30).coerceIn(1, 1440)
+    /** How often it comes back to report its battery and ask whether anyone is home. */
+    val awayCheckInMinutes = (raw.int("away_check_in_minutes") ?: 60).coerceIn(5, 1440)
 }
 
 /** A `snooze` / `stop` action: `{ service, entity_id }`. */
