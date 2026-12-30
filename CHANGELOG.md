@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **No more waking from sensor glitches:** the HA100's accelerometer sends the odd junk reading while lying still. Motion wake now needs two readings in a row that agree the remote moved.
+- **Help guide matches the printed buttons:** some HA100s print rewind, play/pause, stop and forward on the four page buttons. Set `"guide": { "page_keys": "transport" }` in that remote's `device.json` and the guide draws those.
+- **`device/disable-adb.sh`:** turns off wireless adb (and USB adb with `--all`) while keeping the firewall script running at boot.
+
 ## v1.7.7 (2026-12-20)
 
 - **Away sleep:** off the dock, dark for 30 minutes and with Home Assistant saying the house is empty (`power.away_entity`), the remote turns its own Wi-Fi off. Measured on one remote overnight: about 3 % an hour with Wi-Fi on, under 0.5 % with it off. A button or the dock brings it straight back; it also checks in every hour to report its battery and hear whether anyone is home. Off unless `away_entity` is set.
