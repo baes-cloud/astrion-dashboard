@@ -121,6 +121,7 @@ class DashboardViewModel(
                     watched += s.entity
                     s.unlessEntity?.let { watched += it }
                 }
+                res.config.features.power.awayEntity?.let { watched += it }
                 client.alertWatchIds = watched
                 client.trustedTlsHosts = (res.config.options["trusted_tls_hosts"] as? List<*>)
                     ?.filterIsInstance<String>()?.toSet().orEmpty()

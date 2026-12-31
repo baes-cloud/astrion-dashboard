@@ -127,6 +127,7 @@ fun GuideOverlay(
                 onClick = {}, // nothing underneath should take a tap
             ),
     ) {
+        CompositionLocalProvider(LocalTransportKeys provides catalog.transportKeys) {
         AnimatedContent(targetState = mode, label = "guide") { m ->
             when (m) {
                 Mode.HOME -> HomeView(
@@ -151,6 +152,7 @@ fun GuideOverlay(
                     onBack = { shown = null; mode = Mode.HOME },
                 )
             }
+        }
         }
     }
 }

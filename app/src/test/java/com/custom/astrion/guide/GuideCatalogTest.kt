@@ -125,4 +125,11 @@ class GuideCatalogTest {
         assertNull(c.forKey(HardwareKey.MUTE))
         assertEquals(PlanExample("/x.png", listOf(10f to 20f), 6f to 63f), c.plan)
     }
+
+    @Test
+    fun `page_keys transport picks the media symbols`() {
+        val on = GuideCatalog.from(AppConfig(emptyList(), options = mapOf("guide" to mapOf("page_keys" to "transport"))))
+        assertEquals(true, on.transportKeys)
+        assertEquals(false, GuideCatalog.from(AppConfig(emptyList())).transportKeys)
+    }
 }

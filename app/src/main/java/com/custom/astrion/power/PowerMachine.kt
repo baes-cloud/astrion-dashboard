@@ -69,6 +69,7 @@ object PowerMachine {
             }
             is PowerInput.Activity -> activity(prev, cfg, now)
             is PowerInput.Hold -> prev.copy(holdScreen = input.hold)
+            is PowerInput.HouseEmpty -> prev.copy(houseEmpty = input.empty)
             is PowerInput.Motion -> {
                 if (!prev.screenOn && !prev.docked) effects += PowerEffect.WakeScreen
                 prev
@@ -119,6 +120,9 @@ object PowerMachine {
         if (s.docked && pct != null && pct > (s.peakPct ?: -1)) s = s.copy(peakPct = pct)
         if (screensaverDue(s, cfg, now)) s = s.copy(screensaver = true)
         if (narrowDue(s, cfg, now)) s = s.copy(narrowed = true)
+        // Away sleep ends the moment there is a reason to be reachable: the
+        // screen, the dock's contacts (no debounce), an alarm, or someone home.
+        s = s.copy(awaySleep = awayAllowed(s, cfg) && (s.awaySleep || now - s.screenOffAtMs >= cfg.awayAfterMs))
         val home = s.homeDueMs
         if (home != null && now >= home) {
             effects += PowerEffect.ReturnHome
@@ -141,6 +145,13 @@ object PowerMachine {
     private fun narrowDue(s: PowerState, cfg: PowerSettings, now: Long) =
         !s.screenOn && !s.narrowed && cfg.screenOffFilterMs >= 0 && now - s.screenOffAtMs >= cfg.screenOffFilterMs
 
+    private fun awayAllowed(s: PowerState, cfg: PowerSettings) =
+        cfg.awayAfterMs >= 0 && s.houseEmpty && !s.screenOn && !s.plugged && !s.docked && !s.holdScreen
+
+    /** When away sleep starts if nothing changes. The CPU is asleep by then, so it needs a real alarm. */
+    fun awayDeadline(s: PowerState, cfg: PowerSettings): Long? =
+        (s.screenOffAtMs + cfg.awayAfterMs).takeIf { !s.awaySleep && awayAllowed(s, cfg) }
+
     /** When [reduce] would next change the state with only time passing; null if never. */
     fun nextDeadline(s: PowerState, cfg: PowerSettings, now: Long): Long? = listOfNotNull(
         s.liftedAtMs?.let { it + cfg.liftWakeMs },
@@ -150,6 +161,7 @@ object PowerMachine {
             (s.lastActivityMs + idle).takeIf { s.screenOn && !s.screensaver && cfg.screensaverEnabled && idle > 0 }
         },
         (s.screenOffAtMs + cfg.screenOffFilterMs).takeIf { !s.screenOn && !s.narrowed && cfg.screenOffFilterMs >= 0 },
+        awayDeadline(s, cfg),
         s.homeDueMs,
         s.undockedAtMs?.let { it + cfg.wakeWordUndockedMs },
         (now + NIGHT_RECHECK_MS).takeIf { s.screensaver && s.screenOn },
@@ -168,6 +180,7 @@ object PowerMachine {
             foreground = s.screenOn && !s.screensaver,
             motionWake = !s.screenOn && !s.docked,
             narrowed = s.narrowed,
+            awaySleep = s.awaySleep,
             wakeWord = when (cfg.wakeWordMode) {
                 "always" -> true
                 "docked" -> s.docked || s.undockedAtMs != null
@@ -200,6 +213,10 @@ data class PowerState(
     val undockedAtMs: Long? = null,
     /** Unplugged while the screensaver showed; it ends if it stays unplugged. */
     val liftedAtMs: Long? = null,
+    /** HA says the house looks empty (`power.away_entity`). */
+    val houseEmpty: Boolean = false,
+    /** Asleep with Wi-Fi off: dark, off the dock and nobody home. */
+    val awaySleep: Boolean = false,
 ) {
     val charging: Boolean get() = status == BatteryManager.BATTERY_STATUS_CHARGING
     val dockDraining: Boolean get() = docked && pct != null && Battery.draining(peakPct, pct)
@@ -216,6 +233,8 @@ sealed interface PowerInput {
     data class Activity(override val nowMs: Long) : PowerInput
     /** An alarm or alert that holds the screen on started (true) or ended. */
     data class Hold(val hold: Boolean, override val nowMs: Long) : PowerInput
+    /** HA's empty-house sensor changed. */
+    data class HouseEmpty(val empty: Boolean, override val nowMs: Long) : PowerInput
     data class Motion(override val nowMs: Long) : PowerInput
     data class Tick(override val nowMs: Long) : PowerInput
 }
@@ -239,6 +258,8 @@ data class PowerOutputs(
     val narrowed: Boolean,
     /** Listen for the wake word (`voice.wake_word`): docked, the grace after, or always. */
     val wakeWord: Boolean = false,
+    /** Wi-Fi off, see [PowerState.awaySleep]. */
+    val awaySleep: Boolean = false,
 )
 
 /** The `power` and `screensaver` settings the machine reads, in milliseconds. */
@@ -263,6 +284,8 @@ data class PowerSettings(
     val wakeWordUndockedMs: Long = 600_000,
     /** Unplugged this long with the screensaver up = picked up: show the dashboard. */
     val liftWakeMs: Long = 400,
+    /** Dark this long in an empty house before Wi-Fi goes off. -1: never. */
+    val awayAfterMs: Long = -1,
 ) {
     fun idleMs(docked: Boolean): Long = if (docked) dockedIdleMs else undockedIdleMs
 
@@ -284,6 +307,7 @@ data class PowerSettings(
                 screenOffFilterMs = power.screenOffFilterSeconds.let { if (it < 0) -1L else it * 1000L },
                 wakeWordMode = config.features.voice.wakeWord,
                 wakeWordUndockedMs = config.features.voice.wakeWordUndockedMs,
+                awayAfterMs = if (power.awayEntity == null) -1L else power.awayAfterMinutes * 60_000L,
             )
         }
     }

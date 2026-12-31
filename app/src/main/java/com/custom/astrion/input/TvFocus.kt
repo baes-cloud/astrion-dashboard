@@ -18,7 +18,7 @@ import kotlinx.coroutines.flow.asStateFlow
  * state (club, kitchen, unknown, unavailable) defaults to the Club Google TV
  * Streamer.
  *
- * A user tap on the TV card's target badge can temporarily pin `"bedroom"` or
+ * The TV card's Auto / Club / Bedroom switch can temporarily pin `"bedroom"` or
  * `"club"`, and putting the remote back on a dock clears the pin back to Auto.
  */
 object TvFocus {
@@ -39,18 +39,6 @@ object TvFocus {
 
     fun clearOverride() {
         _manualOverride.value = null
-    }
-
-    /**
-     * Toggles manual target override from the current effective profile:
-     * Auto (Club) -> Pin Bedroom -> Pin Club -> Auto.
-     */
-    fun cycleOverride(currentEffectiveId: String) {
-        _manualOverride.value = when (_manualOverride.value) {
-            null -> if (currentEffectiveId == "bedroom") "club" else "bedroom"
-            "bedroom" -> "club"
-            else -> null
-        }
     }
 
     /**

@@ -525,9 +525,9 @@ class HaClient(
     /**
      * Set an entity's state through HA's REST API (`POST /api/states/<id>`),
      * e.g. the remote's own battery. The websocket API has no equivalent.
-     * Fire and forget; a failure is only logged.
+     * A failure is only logged; the job is for callers that must outwait it.
      */
-    fun postState(entityId: String, state: String, attributes: Map<String, Any?>) {
+    fun postState(entityId: String, state: String, attributes: Map<String, Any?>): kotlinx.coroutines.Job {
         val body = buildJsonObject {
             put("state", state)
             put("attributes", JsonPlain.toJson(attributes))
@@ -537,7 +537,7 @@ class HaClient(
             .header("Authorization", "Bearer $token")
             .post(body)
             .build()
-        scope.launch {
+        return scope.launch {
             runCatching { imageHttp.newCall(req).execute().close() }
                 .onFailure { Log.w(TAG, "postState failed for $entityId", it) }
         }

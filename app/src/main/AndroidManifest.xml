@@ -4,6 +4,9 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Away sleep (power.away_entity): only reads whether Wi-Fi is off yet;
+         device/wifips.sh does the switching. -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
 
     <!-- Shared-storage access for /sdcard/astrion/dashboard.json. On the HA100
          (Android 8.1) these are classic runtime permissions, requested by

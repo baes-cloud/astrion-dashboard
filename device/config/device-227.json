@@ -2,12 +2,14 @@
  "power": {
   "report_entity": "sensor.club_remote_227_battery",
   "report_name": "Club remote 227",
-  "screen_timeout_seconds": 300
+  "screen_timeout_seconds": 300,
+  "away_entity": "binary_sensor.house_empty",
+  "away_after_minutes": 30,
+  "away_check_in_minutes": 60
  },
  "ble_beacon": {
   "enabled": true,
-  "major": 227,
-  "watch_entity": "sensor.astrion_227_bermuda_area"
+  "major": 227
  },
  "tv_routing": {
   "room_entity": "sensor.astrion_227_tv_target"

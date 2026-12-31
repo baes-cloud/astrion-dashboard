@@ -66,6 +66,8 @@ class GuideCatalog(
     /** `guide.voice`: the wake word as people say it, and things to try. */
     val wakeWord: String? = null,
     val voiceExamples: List<String> = emptyList(),
+    /** `guide.page_keys: "transport"`: this remote prints ⏪ ⏯ ⏹ ⏩ on the page buttons. */
+    val transportKeys: Boolean = false,
 ) {
     val hasFloorplan: Boolean get() = plan != null
 
@@ -172,7 +174,10 @@ class GuideCatalog(
             }?.let(::planExample)
             val voice = (guide["voice"] as? Map<*, *>).orEmpty()
             val examples = (voice["examples"] as? List<*>).orEmpty().filterIsInstance<String>()
-            return GuideCatalog(keys, tips, plan, voice["wake_word"] as? String, examples)
+            return GuideCatalog(
+                keys, tips, plan, voice["wake_word"] as? String, examples,
+                transportKeys = guide["page_keys"] == "transport",
+            )
         }
 
         /** A picture_elements card's options, anywhere inside this one (stacks, rows, swipe stacks). */

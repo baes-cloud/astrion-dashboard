@@ -19,6 +19,41 @@ import kotlin.math.abs
 import kotlin.math.sqrt
 
 /**
+ * Decides whether accelerometer samples mean the remote moved. One odd reading
+ * is not enough: the HA100's sensor emits junk (e.g. 0, 0, 1.8 lying still),
+ * often as it powers up. So a resting level needs two samples that agree, and
+ * movement needs two in a row away from it.
+ */
+class MotionFilter {
+    private var previous = 0f
+    private var baseline = 0f
+    private var moved = 0
+
+    fun reset() {
+        previous = 0f
+        baseline = 0f
+        moved = 0
+    }
+
+    fun accept(x: Float, y: Float, z: Float): Boolean {
+        // Real gravity never leaves both side axes at exactly zero: a junk frame.
+        if (x == 0f && y == 0f) return false
+        val mag = MotionWake.calculateMagnitude(x, y, z)
+        if (baseline == 0f) {
+            if (previous != 0f && !MotionWake.isMotionDetected(mag, previous)) baseline = mag
+            previous = mag
+            return false
+        }
+        if (!MotionWake.isMotionDetected(mag, baseline)) {
+            baseline = mag
+            moved = 0
+            return false
+        }
+        return ++moved >= 2
+    }
+}
+
+/**
  * Interface contract for motion-wake control as specified in PROJECT.md.
  */
 interface MotionWakeController {
@@ -61,7 +96,7 @@ class MotionWake(
 
     private var activeJob: Job? = null
     private var hwTriggerActive = false
-    private var lastMagnitude = 0f
+    private val filter = MotionFilter()
     @Volatile private var timeoutMinutes: Int = 5
 
     private val triggerListener = object : TriggerEventListener() {
@@ -74,11 +109,7 @@ class MotionWake(
     private val accelListener = object : SensorEventListener {
         override fun onSensorChanged(event: SensorEvent) {
             val (x, y, z) = event.values
-            val mag = calculateMagnitude(x, y, z)
-            if (isMotionDetected(mag, lastMagnitude)) {
-                onMotion()
-            }
-            lastMagnitude = mag
+            if (filter.accept(x, y, z)) onMotion()
         }
 
         override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
@@ -126,7 +157,7 @@ class MotionWake(
                 val deadline = if (durationMs == Long.MAX_VALUE) Long.MAX_VALUE else SystemClock.elapsedRealtime() + durationMs
 
                 while (isActive && SystemClock.elapsedRealtime() < deadline) {
-                    lastMagnitude = 0f
+                    filter.reset()
                     sm.registerListener(accelListener, accel, SensorManager.SENSOR_DELAY_NORMAL)
                     delay(listenWindowMs)
                     sm.unregisterListener(accelListener)
@@ -148,7 +179,7 @@ class MotionWake(
             hwTriggerActive = false
         }
         sensorManager?.unregisterListener(accelListener)
-        lastMagnitude = 0f
+        filter.reset()
     }
 
     companion object {

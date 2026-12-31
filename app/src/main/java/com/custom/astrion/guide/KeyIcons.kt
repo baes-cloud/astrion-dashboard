@@ -15,6 +15,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -78,6 +79,20 @@ object KeyGlyphs {
     )
 }
 
+/**
+ * Some HA100s print transport symbols on the four page buttons instead of the
+ * pictures (same keys, same places). Set per remote in device.json:
+ * `"guide": { "page_keys": "transport" }`.
+ */
+val LocalTransportKeys = staticCompositionLocalOf { false }
+
+internal val TRANSPORT_PATHS: Map<HardwareKey, List<String>> = mapOf(
+    HardwareKey.LIGHT to listOf("M12 7 L5 12 L12 17 Z", "M19 7 L12 12 L19 17 Z"),
+    HardwareKey.CURTAIN to listOf("M5 7 L13 12 L5 17 Z", "M16 7 V17", "M19 7 V17"),
+    HardwareKey.SCENE to listOf("M7 7 H17 V17 H7 Z"),
+    HardwareKey.AC to listOf("M5 7 L12 12 L5 17 Z", "M12 7 L19 12 L12 17 Z"),
+)
+
 /** A button's printed glyph; OK is the one with letters instead. */
 @Composable
 fun KeyIcon(key: HardwareKey, size: Dp, colour: Color = AstrionTheme.textPrimary) {
@@ -88,8 +103,9 @@ fun KeyIcon(key: HardwareKey, size: Dp, colour: Color = AstrionTheme.textPrimary
         }
         return
     }
-    val raw = KeyGlyphs.paths[key] ?: return
-    val paths = remember(key) { raw.map { PathParser().parsePathString(it).toPath() } }
+    val transport = if (LocalTransportKeys.current) TRANSPORT_PATHS[key] else null
+    val raw = transport ?: KeyGlyphs.paths[key] ?: return
+    val paths = remember(raw) { raw.map { PathParser().parsePathString(it).toPath() } }
     val colourBar = keyColour(key) != null
     Canvas(Modifier.size(size)) {
         val s = this.size.minDimension / 24f

@@ -277,6 +277,7 @@ class PowerMachineTest(private val case: Case) {
         fun screen(t: Long, on: Boolean) { items += Item.In(PowerInput.Screen(on, t)) }
         fun touch(t: Long) { items += Item.In(PowerInput.Activity(t)) }
         fun hold(t: Long, hold: Boolean) { items += Item.In(PowerInput.Hold(hold, t)) }
+        fun houseEmpty(t: Long, empty: Boolean) { items += Item.In(PowerInput.HouseEmpty(empty, t)) }
         fun motion(t: Long) { items += Item.In(PowerInput.Motion(t)) }
         fun expect(
             t: Long, docked: Boolean? = null, keepOn: Boolean? = null, screensaver: Boolean? = null,
@@ -304,6 +305,54 @@ class PowerMachineTest(private val case: Case) {
 /** Rules outside the table: outputs and deadlines on their own. */
 class PowerMachineRulesTest {
     private val cfg = PowerMachineTest.CFG
+
+    /** Plays [inputs] with the timer, then says whether it is in away sleep at [at]. */
+    private fun away(at: Long, vararg inputs: PowerInput, c: PowerSettings = cfg.copy(awayAfterMs = 1_800_000)): Boolean {
+        var s = PowerState()
+        var now = 0L
+        for (i in inputs.toList() + PowerInput.Tick(at)) {
+            while (true) {
+                val due = PowerMachine.nextDeadline(s, c, now)?.takeIf { it <= i.nowMs } ?: break
+                now = due
+                s = PowerMachine.reduce(s, PowerInput.Tick(due), c).state
+            }
+            now = i.nowMs
+            s = PowerMachine.reduce(s, i, c).state
+        }
+        return PowerMachine.outputs(s, c, false).awaySleep
+    }
+    private val off = PowerInput.Screen(false, 1_000)
+    private val empty = PowerInput.HouseEmpty(true, 2_000)
+
+    @Test
+    fun awaySleepNeedsDarkUndockedIdleAndEmpty() {
+        assertFalse(away(1_800_999, off, empty))
+        assertTrue(away(1_801_000, off, empty))
+        assertFalse("someone home", away(9_000_000, off))
+        assertFalse("screen on", away(9_000_000, empty))
+        assertFalse("docked", away(9_000_000, PowerInput.Battery(80, true, BATTERY_STATUS_CHARGING, 0), off, empty))
+        assertFalse("alarm", away(9_000_000, off, empty, PowerInput.Hold(true, 3_000)))
+        assertFalse("not set up", away(9_000_000, off, empty, c = cfg))
+        assertTrue("emptied long after it was put down", away(5_000_000, off, PowerInput.HouseEmpty(true, 5_000_000)))
+    }
+
+    @Test
+    fun awaySleepEndsAtOnce() {
+        val t = 4_000_000L
+        assertTrue(away(t, off, empty))
+        assertFalse("screen", away(t, off, empty, PowerInput.Screen(true, t)))
+        assertFalse("dock contacts, no debounce", away(t, off, empty, PowerInput.Battery(80, true, BATTERY_STATUS_CHARGING, t)))
+        assertFalse("someone home", away(t, off, empty, PowerInput.HouseEmpty(false, t)))
+        assertFalse("alarm", away(t, off, empty, PowerInput.Hold(true, t)))
+    }
+
+    @Test
+    fun awaySleepWaitsAgainAfterUse() {
+        val on = PowerInput.Screen(true, 4_000_000)
+        val dark = PowerInput.Screen(false, 4_100_000)
+        assertFalse(away(5_899_999, off, empty, on, dark))
+        assertTrue(away(5_900_000, off, empty, on, dark))
+    }
 
     @Test
     fun nightBrightnessWinsOnTheScreensaver() {

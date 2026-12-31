@@ -1,0 +1,16 @@
+# Keeps the outbound/inbound firewall (adbfw.sh) active on boot without
+# enabling wireless ADB (TCP 5555). Used by device/disable-adb.sh in place of
+# /vendor/etc/init/adbwifi.rc.
+
+on property:sys.boot_completed=1
+    setprop service.adb.tcp.port -1
+    setprop persist.adb.tcp.port -1
+    start adbfw
+
+on property:init.svc.netd=running
+    start adbfw
+
+service adbfw /system/bin/sh /vendor/bin/adbfw.sh
+    oneshot
+    disabled
+    seclabel u:r:su:s0

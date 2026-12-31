@@ -89,6 +89,17 @@ class TvFocusTest {
     }
 
     @Test
+    fun bedroomCanBePinnedFromTheBedroomAndStaysWhenCarriedOut() {
+        TvFocus.select("bedroom")
+        assertEquals("bedroom", TvFocus.manualOverride.value)
+        assertEquals("bedroom", TvFocus.activeProfile { state("bedroom") }?.id)
+        assertEquals("bedroom", TvFocus.activeProfile { state("club") }?.id)
+
+        TvFocus.select(null)
+        assertEquals("club", TvFocus.activeProfile { state("club") }?.id)
+    }
+
+    @Test
     fun extractsAppPackageFromAdbMonkeyHotkey() {
         val hk = HotkeyConfig(
             key = "CUSTOM_2",
