@@ -13,8 +13,12 @@
 #       --keep-timers  don't disable astrion-health-{quick,daily}.timer on host
 #
 # Re-enabling later:
-#   - If wireless-only was disabled: plug remote into the host PC over USB and run
-#     device/install.sh <serial-or-usb> (restores adbwifi.rc), then reboot.
+#   - If wireless-only was disabled: plug the remote into the host PC over USB
+#     (install.sh only takes an IP, so put adbwifi.rc back by hand):
+#       adb -s <serial> shell mount -o rw,remount /vendor
+#       adb -s <serial> push device/adbwifi.rc /vendor/etc/init/adbwifi.rc
+#       adb -s <serial> shell chmod 644 /vendor/etc/init/adbwifi.rc
+#       adb -s <serial> reboot
 #   - If --all was used: on the remote hold Mute -> Settings -> Developer
 #     options -> enable USB debugging, then plug into USB.
 set -euo pipefail
@@ -58,7 +62,8 @@ for IP in "${IPS[@]}"; do
     run adb -s "$TARGET" shell "nohup sh -c 'sleep 1; setprop persist.adb.tcp.port -1; setprop service.adb.tcp.port -1; settings put global adb_enabled 0; setprop persist.sys.usb.config none; setprop sys.usb.config none; stop adbd' >/dev/null 2>&1 &"
   else
     # Turning off TCP 5555 only drops this Wi-Fi adb session; USB remains active.
-    run adb -s "$TARGET" shell "nohup sh -c 'sleep 1; setprop persist.adb.tcp.port -1; setprop service.adb.tcp.port -1; restart adbd' >/dev/null 2>&1 &"
+    # `restart` only exists in .rc files, so ask init through ctl.restart.
+    run adb -s "$TARGET" shell "nohup sh -c 'sleep 1; setprop persist.adb.tcp.port -1; setprop service.adb.tcp.port -1; setprop ctl.restart adbd' >/dev/null 2>&1 &"
   fi
   [ $DRY -eq 1 ] || adb disconnect "$TARGET" >/dev/null 2>&1 || true
 done
