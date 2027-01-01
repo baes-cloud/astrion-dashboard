@@ -241,6 +241,40 @@ class PlexBrowseCard : CardRenderer {
     }
 }
 
+/** The first `plex_browse` card's config in [pages], however deep it's nested. */
+@Suppress("UNCHECKED_CAST")
+fun plexBrowseConfig(pages: List<com.custom.astrion.config.PageConfig>): CardConfig? {
+    fun find(card: CardConfig): CardConfig? {
+        if (card.type == "plex_browse") return card
+        return (card.options["cards"] as? List<*>).orEmpty().firstNotNullOfOrNull { c ->
+            val m = c as? Map<String, Any?> ?: return@firstNotNullOfOrNull null
+            find(CardConfig(m["type"] as? String ?: "", (m["options"] as? Map<String, Any?>).orEmpty()))
+        }
+    }
+    return pages.firstNotNullOfOrNull { p -> p.cards.firstNotNullOfOrNull(::find) }
+}
+
+/** The Plex search page over whatever's showing, already searching for [query]. */
+@Composable
+fun PlexSearchDialog(config: CardConfig, ctx: CardContext, query: String, onDismiss: () -> Unit) {
+    val target = remember(config) { PlexTarget.from(config, TvFocus.activeProfile { ctx.entity(it) }) } ?: return
+    val machineId by produceState<String?>(config.string("machine_id"), target.host) {
+        if (value == null) value = target.machineId()
+    }
+    val stack = remember(query) { mutableStateListOf<Screen>(Screen.Search) }
+    InWindowDialog(
+        onDismissRequest = onDismiss,
+        onBack = {
+            if (stack.size > 1) {
+                stack.removeAt(stack.lastIndex)
+                true
+            } else false
+        },
+    ) {
+        PlexBrowser(ctx, target, machineId, stack, query, onDismiss)
+    }
+}
+
 private fun buttonIcon(b: Map<String, Any?>): ImageVector = when {
     b["kind"] == "search" -> Icons.Filled.Search
     b["icon"] == "tv" -> Icons.Filled.Tv
@@ -309,6 +343,7 @@ private fun PlexBrowser(
     target: PlexTarget,
     machineId: String?,
     stack: androidx.compose.runtime.snapshots.SnapshotStateList<Screen>,
+    initialQuery: String = "",
     onClose: () -> Unit,
 ) {
     var status by remember { mutableStateOf<String?>(null) }
@@ -374,7 +409,7 @@ private fun PlexBrowser(
             when (screen) {
                 is Screen.Library -> LibraryGrid(target, screen.section, ::open)
                 is Screen.Show -> ShowView(target, screen.key, ::open)
-                Screen.Search -> SearchView(target, ::open)
+                Screen.Search -> SearchView(target, initialQuery, ::open)
             }
         }
     }
@@ -547,13 +582,14 @@ private fun EpisodeRow(target: PlexTarget, e: Entry, onClick: () -> Unit) {
 
 /** Plex search: films, shows, episodes and music videos, as you type. */
 @Composable
-private fun SearchView(target: PlexTarget, onOpen: (Entry) -> Unit) {
-    var query by remember { mutableStateOf("") }
+private fun SearchView(target: PlexTarget, initialQuery: String, onOpen: (Entry) -> Unit) {
+    var query by remember(initialQuery) { mutableStateOf(initialQuery) }
     var results by remember { mutableStateOf<List<Pair<String, List<Entry>>>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
-    LaunchedEffect(Unit) { focus.requestFocus() }
+    // Already filled in by voice: show the results, not the keyboard.
+    LaunchedEffect(Unit) { if (initialQuery.isEmpty()) focus.requestFocus() }
     LaunchedEffect(query) {
         val q = query.trim()
         if (q.length < 2) { results = null; return@LaunchedEffect }

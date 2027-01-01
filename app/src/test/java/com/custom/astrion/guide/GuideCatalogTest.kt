@@ -66,6 +66,7 @@ class GuideCatalogTest {
         assertEquals("Opens this guide", menu.hold)
         assertNull("only the tap toggles IR mode", menu.double)
         assertNotNull(c.forKey(HardwareKey.VOICE)?.tap)
+        assertTrue(c.forKey(HardwareKey.VOICE)?.hold!!.startsWith("Type on the TV"))
     }
 
     @Test

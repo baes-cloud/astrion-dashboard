@@ -28,6 +28,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
@@ -282,15 +283,34 @@ class InputViewModelTest {
     }
 
     @Test
-    fun voiceKeyEmitsTriggerVoiceKeyEffect() = runVmTest {
+    fun voiceTapTalksToTheHouseOnRelease() = runVmTest {
         viewModel.effects.test {
             // Key VOICE = keycode 133
-            val event = mockKeyEvent(133, KeyEvent.ACTION_DOWN, repeatCount = 0)
-            val handled = viewModel.handleKeyEvent(event, isScreensaverOn = false)
-            assertTrue(handled)
+            assertTrue(viewModel.handleKeyEvent(mockKeyEvent(133, KeyEvent.ACTION_DOWN), isScreensaverOn = false))
+            advanceTimeBy(300)
+            expectNoEvents()
+            viewModel.handleKeyEvent(mockKeyEvent(133, KeyEvent.ACTION_UP), isScreensaverOn = false)
+            assertEquals(InputEffect.TriggerVoiceKey, awaitItem())
+            advanceTimeBy(1000)
+            expectNoEvents()
 
-            val effect = awaitItem()
-            assertEquals(InputEffect.TriggerVoiceKey, effect)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun voiceHoldTypesUntilReleased() = runVmTest {
+        viewModel.effects.test {
+            viewModel.handleKeyEvent(mockKeyEvent(133, KeyEvent.ACTION_DOWN), isScreensaverOn = false)
+            advanceTimeBy(401)
+            assertEquals(InputEffect.VoiceHoldStart, awaitItem())
+            // Key repeats while held change nothing.
+            viewModel.handleKeyEvent(mockKeyEvent(133, KeyEvent.ACTION_DOWN, repeatCount = 5), isScreensaverOn = false)
+            expectNoEvents()
+            viewModel.handleKeyEvent(mockKeyEvent(133, KeyEvent.ACTION_UP), isScreensaverOn = false)
+            assertEquals(InputEffect.VoiceHoldEnd, awaitItem())
+            runCurrent()
+            expectNoEvents()
 
             cancelAndIgnoreRemainingEvents()
         }

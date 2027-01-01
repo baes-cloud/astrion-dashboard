@@ -9,6 +9,8 @@ import com.custom.astrion.ha.ConnectionState
 import com.custom.astrion.ha.HaClient
 import com.custom.astrion.ha.ServiceCall
 import com.custom.astrion.ui.*
+import com.custom.astrion.input.TvFocus
+import com.custom.astrion.voice.TvTyping
 import com.custom.astrion.voice.VoicePhase
 import com.custom.astrion.voice.VoiceSession
 import com.custom.astrion.voice.VoiceState
@@ -17,6 +19,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class DashboardUiState(
     val config: AppConfig = DashboardConfig.fallback,
@@ -35,6 +38,8 @@ data class DashboardUiState(
     val hiddenDoorbellToken: String? = null,
     val toastMessage: ToastMessage? = null,
     val voiceState: VoiceState = VoiceState(),
+    /** Dictated while Plex was up but not on its search page: search for it here instead. */
+    val plexQuery: String? = null,
 ) {
     /**
      * A ringing alarm, or an `alarm`-severity alert, is on screen: the power
@@ -55,6 +60,10 @@ sealed interface DashboardIntent {
     data class PageShown(val pageIndex: Int) : DashboardIntent
     data class ReloadConfig(val force: Boolean = false) : DashboardIntent
     object ToggleVoice : DashboardIntent
+    /** Mic held: dictate to whichever TV the remote is on, until [EndTyping]. */
+    object StartTyping : DashboardIntent
+    object EndTyping : DashboardIntent
+    object ClosePlexSearch : DashboardIntent
     object CancelVoice : DashboardIntent
     object StopVoiceListening : DashboardIntent
     object SnoozeAlarm : DashboardIntent
@@ -343,6 +352,48 @@ class DashboardViewModel(
         }
     }
 
+    private fun startTyping() {
+        val tv = TvFocus.activeProfile { client.live[it] }
+        val adb = tv?.adbEntity
+        if (tv == null || adb == null || client.live[adb]?.isUnavailable != false) {
+            voice.showError("Can't type on the ${tv?.label ?: "TV"} right now")
+            return
+        }
+        _uiState.update { it.copy(plexQuery = null) }
+        voice.dictate(tv.label, uiState.value.config.features.voice.pipeline) { text ->
+            viewModelScope.launch { typeOnTv(tv.label, adb, text) }
+        }
+    }
+
+    private suspend fun typeOnTv(label: String, adb: String, text: String) {
+        // Unique, so the last command's answer can't be taken for this one's.
+        val token = "mic" + System.nanoTime().toString(36).removePrefix("-")
+        val command = TvTyping.command(text, token)
+        if (command == null) {
+            voice.finishDictation("Nothing in that can be typed")
+            return
+        }
+        val call = ServiceCall.of("androidtv", "adb_command", adb, "command" to command)
+        val sent = client.callServiceAwait(call, TYPE_TIMEOUT_MS) == true
+        val outcome = if (!sent) null else withTimeoutOrNull(TYPE_ANSWER_MS) {
+            var got: TvTyping.Outcome? = null
+            while (got == null) {
+                got = TvTyping.outcome(client.live[adb]?.attrString("adb_response"), token)
+                if (got == null) delay(100)
+            }
+            got
+        }
+        when (outcome) {
+            TvTyping.Outcome.TYPED -> voice.finishDictation()
+            TvTyping.Outcome.PLEX -> {
+                voice.cancel()
+                _uiState.update { it.copy(plexQuery = TvTyping.clean(text)) }
+            }
+            TvTyping.Outcome.NO_TEXT_BOX -> voice.finishDictation("Select a text box on the $label first")
+            null -> voice.finishDictation("Couldn't type it on the $label")
+        }
+    }
+
     fun onIntent(intent: DashboardIntent) {
         when (intent) {
             is DashboardIntent.NavigateToPage -> {
@@ -386,6 +437,9 @@ class DashboardViewModel(
                     voice.start(uiState.value.config.features.voice.pipeline)
                 }
             }
+            DashboardIntent.StartTyping -> startTyping()
+            DashboardIntent.EndTyping -> voice.release()
+            DashboardIntent.ClosePlexSearch -> _uiState.update { it.copy(plexQuery = null) }
             DashboardIntent.CancelVoice -> {
                 voice.cancel()
             }
@@ -458,6 +512,11 @@ enum class LetInPhase { SENDING, DONE, FAILED }
 
 /** After a failed wake word run, wait this long before arming again. */
 private const val WAKE_WORD_BACKOFF_MS = 15_000L
+
+/** HA allows an adb command about 9 s, and a long title is a lot of taps. */
+private const val TYPE_TIMEOUT_MS = 12_000L
+/** HA answers the call before the entity update carrying the TV's reply arrives. */
+private const val TYPE_ANSWER_MS = 3_000L
 private const val SLOW_REPLY_MS = 3_000L
 /** How long "Door opening" stays up before the doorbell popup closes. */
 private const val LET_IN_SHOW_MS = 2_500L

@@ -126,12 +126,19 @@ fun VoiceOverlay(
             }
 
             Text(
-                phaseLabel(state.phase),
+                phaseLabel(state),
                 color = accentColor(state.phase),
                 fontSize = AstrionTheme.size.body,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 1.5.sp,
             )
+            if (state.typingOn != null && state.phase == VoicePhase.LISTENING) {
+                Text(
+                    "Let go when you're done",
+                    color = AstrionTheme.colors.onSurfaceVariant, fontSize = AstrionTheme.size.body,
+                    textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth(),
+                )
+            }
 
             if (state.transcript.isNotBlank()) {
                 Text(
@@ -190,6 +197,12 @@ private fun rememberPulse(state: VoiceState): Float {
     } else {
         breathe
     }
+}
+
+private fun phaseLabel(state: VoiceState) = if (state.typingOn == null) phaseLabel(state.phase) else when (state.phase) {
+    VoicePhase.LISTENING -> "TYPE ON ${state.typingOn.uppercase()}"
+    VoicePhase.PROCESSING -> "TYPING"
+    else -> phaseLabel(state.phase)
 }
 
 private fun phaseLabel(p: VoicePhase) = when (p) {

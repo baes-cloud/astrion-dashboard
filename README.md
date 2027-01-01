@@ -150,7 +150,7 @@ Hand the remote to anyone and hold **Menu ☰**.
 - **Volume OSD:** any volume or mute press brings up a floating HUD with a draggable slider.
 - **Doorbell:** when the intercom rings, the screen wakes with the entrance snapshot. **Let in** calls the lift and opens the main door.
 - **IR mode:** press ☰ to drive the Samsung TV over infrared, with no network needed.
-- **Voice:** the 🎤 key starts a Home Assistant Assist session.
+- **Voice:** tap 🎤 for a Home Assistant Assist session. Hold it, talk and let go to type on the TV the remote is controlling.
 
 </td>
 </tr></table>
@@ -240,7 +240,7 @@ The layout in [`device/config/dashboard.json`](device/config/dashboard.json):
 | `PAGE_UP` / `PAGE_DOWN` | Lights that are on, brighter / dimmer | Blinds open / close | |
 | `VOLUME_UP` / `DOWN` · `MUTE` | Volume and mute, with the OSD | Mute: Android settings | Mute: the stock app |
 | `MENU` ☰ | IR mode | Help guide | TV to the PC (HDMI 2) |
-| `VOICE` 🎤 | Home Assistant Assist | | |
+| `VOICE` 🎤 | Home Assistant Assist | Type on the TV by voice: talk, then let go | |
 | D-pad, centre, `HOME`, `BACK`, `POWER` | Drive the Google TV | Centre: play / pause | |
 
 A long press is 0.8 s, and it still counts when it starts on a dark screen. Keys wake the screen and act on the first press. Every mapping, with an optional `label` the guide reads, lives in `hotkeys`, `longHotkeys` and `doubleHotkeys`.
