@@ -4,6 +4,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import com.custom.astrion.cards.CardContext
+import com.custom.astrion.cards.impl.PlexSearchDialog
+import com.custom.astrion.cards.impl.plexBrowseConfig
 import com.custom.astrion.guide.GuideCatalog
 import com.custom.astrion.guide.GuideOverlay
 import com.custom.astrion.ha.ConnectionState
@@ -58,6 +61,14 @@ fun DashboardScreen(
                             onPageShown = { dashboardVm.onIntent(DashboardIntent.PageShown(it)) },
                             onOpenGuide = { inputVm.onIntent(InputIntent.OpenGuide) },
                         )
+                        dashboardState.plexQuery?.let { query ->
+                            val card = remember(dashboardState.config) { plexBrowseConfig(dashboardState.config.pages) }
+                            val connection = rememberUpdatedState(dashboardState.connectionState)
+                            val ctx = remember { CardContext(dashboardVm.client, connection) }
+                            if (card != null) {
+                                PlexSearchDialog(card, ctx, query) { dashboardVm.onIntent(DashboardIntent.ClosePlexSearch) }
+                            }
+                        }
                         sheetHost.Host()
                     }
                 }

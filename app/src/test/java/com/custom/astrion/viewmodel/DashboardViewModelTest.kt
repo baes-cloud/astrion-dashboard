@@ -228,6 +228,74 @@ class DashboardViewModelTest {
         verify { voice.stopListening() }
     }
 
+    private val tvConfig = baseConfig.copy(
+        options = baseConfig.options + ("tv_routing" to mapOf(
+            "room_entity" to "sensor.tv_target",
+            "club" to mapOf("label" to "Club TV", "remote_entity" to "remote.club", "adb_entity" to "media_player.club_adb"),
+            "bedroom" to mapOf("label" to "Bedroom TV", "remote_entity" to "remote.bed", "adb_entity" to "media_player.bed_adb"),
+        )),
+    )
+
+    private fun adb(state: String, response: String = "") = mapOf(
+        "media_player.club_adb" to EntityState(
+            "media_player.club_adb", state,
+            JsonObject(mapOf("adb_response" to kotlinx.serialization.json.JsonPrimitive(response))),
+        ),
+    )
+
+    /** Dictates "The Matrix" with the TV answering [outcome] (null = HA refuses the call). */
+    private fun TestScope.dictate(outcome: String?) {
+        com.custom.astrion.input.TvFocus.setOptions(tvConfig.features.tvRouting)
+        com.custom.astrion.input.TvFocus.clearOverride()
+        entitiesFlow.value = adb("idle")
+        val onText = io.mockk.slot<(String) -> Unit>()
+        every { voice.dictate("Club TV", any(), capture(onText)) } returns Unit
+        coEvery { client.callServiceAwait(any(), any()) } answers {
+            val command = firstArg<ServiceCall>().data["command"].toString()
+            val token = Regex("echo (mic[a-z0-9]+):").find(command)!!.groupValues[1]
+            if (outcome != null) entitiesFlow.value = adb("idle", "$token:$outcome")
+            outcome != null
+        }
+        viewModel.onIntent(DashboardIntent.StartTyping)
+        onText.captured("The Matrix.")
+        runCurrent()
+    }
+
+    @Test
+    fun dictationIsTypedOnTheActiveTv() = runVmTest {
+        dictate("TYPED")
+        coVerify { client.callServiceAwait(match { it.service == "adb_command" && it.entityId == "media_player.club_adb" }, any()) }
+        verify { voice.finishDictation(null) }
+        assertNull(viewModel.uiState.value.plexQuery)
+        viewModel.onIntent(DashboardIntent.EndTyping)
+        verify { voice.release() }
+    }
+
+    @Test
+    fun dictationElsewhereInPlexSearchesOnTheRemote() = runVmTest {
+        dictate("PLEX")
+        assertEquals("The Matrix", viewModel.uiState.value.plexQuery)
+        viewModel.onIntent(DashboardIntent.ClosePlexSearch)
+        assertNull(viewModel.uiState.value.plexQuery)
+    }
+
+    @Test
+    fun dictationSaysWhyItWasNotTyped() = runVmTest {
+        dictate("NO_TEXT_BOX")
+        verify { voice.finishDictation("Select a text box on the Club TV first") }
+        dictate(null)
+        verify { voice.finishDictation("Couldn't type it on the Club TV") }
+    }
+
+    @Test
+    fun holdingTheMicWithNoAdbSaysSoBeforeYouTalk() = runVmTest {
+        com.custom.astrion.input.TvFocus.setOptions(tvConfig.features.tvRouting)
+        entitiesFlow.value = adb("unavailable")
+        viewModel.onIntent(DashboardIntent.StartTyping)
+        verify { voice.showError("Can't type on the Club TV right now") }
+        verify(exactly = 0) { voice.dictate(any(), any(), any()) }
+    }
+
     @Test
     fun cancelVoiceAndStopListeningIntents() {
         viewModel.onIntent(DashboardIntent.CancelVoice)

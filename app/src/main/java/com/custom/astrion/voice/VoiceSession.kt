@@ -44,6 +44,8 @@ data class VoiceState(
      * word. The phase stays IDLE while armed, so no overlay is shown.
      */
     val armed: Boolean = false,
+    /** The TV this dictation will be typed on; null = talking to Assist. */
+    val typingOn: String? = null,
 )
 
 /**
@@ -104,6 +106,12 @@ class VoiceSession(
         private const val END_SILENCE_MS = 900L
         /** Nothing said this long after the wake word = give up. */
         private const val NO_SPEECH_MS = 5_000L
+
+        /** Keep recording this long after a dictation's release: fingers beat last syllables. */
+        private const val RELEASE_TAIL_MS = 250L
+        /** A dictation HA never answers gives up this long after the release. */
+        private const val DICTATION_REPLY_MS = 15_000L
+        private const val HEARD_NOTHING = "Didn't hear anything. Hold the mic while you talk"
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -130,6 +138,12 @@ class VoiceSession(
     private var noiseFloor = 0.0
     private var speechSeen = false
     private var lastLoudAt = 0L
+
+    /** Takes the words of the dictation in progress; null = an Assist run. */
+    @Volatile private var onDictated: ((String) -> Unit)? = null
+    /** The mic key is already up, maybe before HA was ready for audio. */
+    @Volatile private var released = false
+    private var releaseJob: Job? = null
 
     /** Last time an armed run failed for a reason other than its own timeout. */
     @Volatile var lastWakeFailureAt = 0L
@@ -174,6 +188,71 @@ class VoiceSession(
         subscriptionId = id
         runEpoch = client.epoch
         listenStartedAt = System.currentTimeMillis()
+    }
+
+    /**
+     * Record until [release] and hand the words to [onText] instead of Assist:
+     * the run stops at speech-to-text, so nothing said can control the house.
+     * HA's end-of-speech detection is off, so pauses are fine. The caller
+     * closes the overlay with [finishDictation].
+     */
+    fun dictate(typingOn: String, pipelineId: String? = null, onText: (String) -> Unit) {
+        cancel() // whatever was up: an armed wake word, an Assist reply
+        if (!hasPermission) {
+            showError("Microphone permission not granted")
+            return
+        }
+        released = false
+        onDictated = onText
+        _state.value = VoiceState(phase = VoicePhase.LISTENING, typingOn = typingOn)
+        listenStartedAt = System.currentTimeMillis()
+        val id = client.startSubscription(build = {
+            put("type", "assist_pipeline/run")
+            put("start_stage", "stt")
+            put("end_stage", "stt")
+            pipelineId?.let { put("pipeline", it) }
+            put("input", buildJsonObject {
+                put("sample_rate", SAMPLE_RATE)
+                put("no_vad", true)
+            })
+        }, onEvent = ::onPipelineEvent)
+        if (id == null) {
+            fail("Not connected to Home Assistant")
+            return
+        }
+        subscriptionId = id
+        runEpoch = client.epoch
+    }
+
+    /** The mic key came up: finish the dictation. No-op for an Assist run. */
+    fun release() {
+        if (onDictated == null || released) return
+        released = true
+        releaseJob = scope.launch {
+            delay(RELEASE_TAIL_MS)
+            stopListening()
+            delay(DICTATION_REPLY_MS)
+            if (onDictated != null) fail("Home Assistant didn't answer")
+        }
+    }
+
+    /** The words were typed ([error] null) or weren't, and why. */
+    fun finishDictation(error: String? = null) {
+        if (_state.value.typingOn == null) return // closed meanwhile
+        if (error == null) finish() else fail(error)
+    }
+
+    /** Show [message] in the overlay without recording anything. */
+    fun showError(message: String) {
+        cancel()
+        fail(message)
+    }
+
+    private fun onDictationEnd(text: String) {
+        val deliver = onDictated ?: return
+        onDictated = null
+        releaseJob?.cancel()
+        if (text.isBlank()) fail(HEARD_NOTHING) else deliver(text)
     }
 
     /**
@@ -231,6 +310,8 @@ class VoiceSession(
     fun cancel() {
         endpointing = false
         armedSince = 0L
+        onDictated = null
+        releaseJob?.cancel()
         // An armed run would otherwise sit in HA until its hour-long timeout;
         // end-of-audio makes HA abort it now.
         if (_state.value.armed && streaming) handlerId?.let { client.sendAudioChunk(it, ByteArray(0), 0) }
@@ -257,7 +338,7 @@ class VoiceSession(
                     fail("HA did not return an audio handler id")
                 } else {
                     handlerId = hid
-                    startRecording(hid)
+                    if (onDictated != null && released) fail(HEARD_NOTHING) else startRecording(hid)
                 }
             }
 
@@ -284,6 +365,7 @@ class VoiceSession(
                     transcript = text,
                     level = 0f,
                 )
+                onDictationEnd(text)
             }
 
             "intent-end" -> {
@@ -313,6 +395,13 @@ class VoiceSession(
                     disarmQuietly(failed = false)
                     return
                 }
+                if (_state.value.typingOn != null) {
+                    // The TV may still be typing: finishDictation closes this.
+                    onDictationEnd("")
+                    subscriptionId?.let { client.endSubscription(it) }
+                    subscriptionId = null
+                    return
+                }
                 // If TTS produced nothing there's nothing left to wait for.
                 if (_state.value.phase != VoicePhase.SPEAKING) finish()
                 subscriptionId?.let { client.endSubscription(it) }
@@ -327,8 +416,9 @@ class VoiceSession(
                     disarmQuietly(failed = !expected)
                     return
                 }
-                val msg = event["data"]?.jsonObject?.get("message")?.jsonPrimitive?.content
-                    ?: "Assist pipeline error"
+                val code = event["data"]?.jsonObject?.get("code")?.jsonPrimitive?.content
+                val msg = if (onDictated != null && code == "stt-no-text-recognized") HEARD_NOTHING
+                else event["data"]?.jsonObject?.get("message")?.jsonPrimitive?.content ?: "Assist pipeline error"
                 fail(msg)
             }
         }
@@ -560,6 +650,8 @@ class VoiceSession(
 
     private fun fail(message: String) {
         endpointing = false
+        onDictated = null
+        releaseJob?.cancel()
         if (_state.value.armed) {
             Log.w(TAG, "wake word failure: $message")
             disarmQuietly(failed = true)

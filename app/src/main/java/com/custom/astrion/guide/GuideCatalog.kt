@@ -136,6 +136,9 @@ class GuideCatalog(
                 if (key == HardwareKey.VOICE && kind == PressKind.TAP) {
                     return "Talk to the house. Press again to stop"
                 }
+                if (key == HardwareKey.VOICE && kind == PressKind.HOLD) {
+                    return "Type on the TV by voice. Talk while you hold, let go when you're done"
+                }
                 val hk = when (kind) {
                     PressKind.TAP -> bound(config.hotkeys, key)
                     PressKind.DOUBLE -> bound(config.doubleHotkeys, key)

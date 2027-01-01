@@ -179,6 +179,8 @@ class MainActivity : ComponentActivity() {
                             is InputEffect.LaunchPackage -> launchExternalPackage(effect.packageName)
                             is InputEffect.OpenSystemSettings -> startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                             is InputEffect.TriggerVoiceKey -> dashboardVm.onIntent(DashboardIntent.ToggleVoice)
+                            is InputEffect.VoiceHoldStart -> dashboardVm.onIntent(DashboardIntent.StartTyping)
+                            is InputEffect.VoiceHoldEnd -> dashboardVm.onIntent(DashboardIntent.EndTyping)
                         }
                     }
                 }

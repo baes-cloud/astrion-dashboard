@@ -55,6 +55,9 @@ sealed interface InputIntent {
 sealed interface InputEffect {
     data class NavigateToPage(val pageName: String) : InputEffect
     object TriggerVoiceKey : InputEffect
+    /** Mic held: dictate to the TV until [VoiceHoldEnd]. */
+    object VoiceHoldStart : InputEffect
+    object VoiceHoldEnd : InputEffect
     object DismissTopSheet : InputEffect
     data class ShowToast(val message: String) : InputEffect
     data class LaunchPackage(val packageName: String) : InputEffect
@@ -72,6 +75,8 @@ class InputViewModel(
 
     companion object {
         private const val IR_TOGGLE_DEBOUNCE_MS = 500L
+        /** Shorter than other holds: you're waiting to speak. */
+        private const val VOICE_HOLD_MS = 400L
         val IR_INTERCEPTED = setOf(
             HardwareKey.UP, HardwareKey.DOWN, HardwareKey.LEFT, HardwareKey.RIGHT,
             HardwareKey.CENTER,
@@ -97,6 +102,22 @@ class InputViewModel(
         scope = viewModelScope,
         onHoldFired = { haptics.tick() },
         onTapFired = { haptics.tick() },
+    )
+
+    /** The mic key: a tap talks to the house, a hold types on the TV. */
+    private var voiceHeld = false
+    private val voiceDispatcher = KeyDispatcher(
+        router = HardwareKeyRouter().apply {
+            on(HardwareKey.VOICE) { _effects.trySend(InputEffect.TriggerVoiceKey); true }
+            onLong(HardwareKey.VOICE) {
+                voiceHeld = true
+                _effects.trySend(InputEffect.VoiceHoldStart)
+                true
+            }
+        },
+        scope = viewModelScope,
+        onHoldFired = { haptics.tick() },
+        longPressMs = VOICE_HOLD_MS,
     )
 
     private var lastIrToggleMs = 0L
@@ -171,13 +192,14 @@ class InputViewModel(
             }
             val irHere = ir.toggleKey.equals(key.name, ignoreCase = true)
             practiceRouter.on(key, report(PressKind.TAP))
-            if (has(long, key) || (irHere && ir.toggleLong)) practiceRouter.onLong(key, report(PressKind.HOLD))
+            if (has(long, key) || key == HardwareKey.VOICE || (irHere && ir.toggleLong)) practiceRouter.onLong(key, report(PressKind.HOLD))
             if (has(double, key)) practiceRouter.onDouble(key, report(PressKind.DOUBLE))
         }
     }
 
     fun openGuide() {
         dispatcher.cancelPending()
+        voiceDispatcher.cancelPending()
         practiceDispatcher.cancelPending()
         val wasOpen = _uiState.value.isGuideOpen
         _uiState.update { it.copy(isGuideOpen = true, isIrMode = false, guidePress = null) }
@@ -429,6 +451,13 @@ class InputViewModel(
         val code = event.keyCode
         val key = HardwareKey.fromKeyCode(code)
 
+        // Whatever else is on screen by now, letting go ends the dictation.
+        if (key == HardwareKey.VOICE && event.action == KeyEvent.ACTION_UP && voiceHeld) {
+            voiceHeld = false
+            _effects.trySend(InputEffect.VoiceHoldEnd)
+            return voiceDispatcher.handle(code, event.action, event.repeatCount)
+        }
+
         // When screensaver is active, pass-through keys wake the screen AND execute;
         // all other keys only wake the screen and are swallowed.
         if (isScreensaverOn) {
@@ -465,13 +494,7 @@ class InputViewModel(
             return true
         }
 
-        // Voice button: toggle Assist session
-        if (key == HardwareKey.VOICE && event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-            viewModelScope.launch {
-                _effects.send(InputEffect.TriggerVoiceKey)
-            }
-            return true
-        }
+        if (key == HardwareKey.VOICE) return voiceDispatcher.handle(code, event.action, event.repeatCount)
 
         if (!dispatcher.isBound(code)) {
             return false
